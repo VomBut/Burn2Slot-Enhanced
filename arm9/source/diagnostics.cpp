@@ -277,11 +277,11 @@ Fit compatibility(const Cart& c,const RomInfo& r){
     if(!r.ok||!r.headerOk)return Fit::Invalid;
     if(c.romLimit&&r.bytes>c.romLimit&&!c.capacityUncertain)return Fit::TooLarge;
     if(!c.romLimit||r.bytes>c.romLimit||c.capacityUncertain||!c.restored||!c.romTest.passed)return Fit::Unknown;
-    if(r.save.type==SaveType::None)return Fit::Compatible;
+    if(r.save.type==SaveType::None)return knownSaveSize(r.save)?Fit::Compatible:Fit::Unknown;
     if(!c.save.tested||r.save.type==SaveType::Unknown||r.save.type==SaveType::EepromUnknown||r.save.type==SaveType::Batteryless)return Fit::Unknown;
     if(c.save.bytes<r.save.bytes)return Fit::SaveTooSmall;
     if(c.save.type!=r.save.type)return Fit::NeedsPatch;
-    return Fit::Compatible;
+    return knownSaveSize(c.save)&&knownSaveSize(r.save)?Fit::Compatible:Fit::Unknown;
 }
 static void appendFormat(std::string& s,const char* fmt,...){
     va_list a;va_start(a,fmt);va_list copy;va_copy(copy,a);
@@ -291,7 +291,7 @@ static void appendFormat(std::string& s,const char* fmt,...){
 }
 std::string formatReport(const Cart& c,const RomInfo* r){
     std::string result;
-    appendFormat(result,"Burn2Slot Enhanced v0.3.21 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
+    appendFormat(result,"Burn2Slot Enhanced v0.3.22 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
       c.commanded,c.restored,c.headerOk,(unsigned long)c.mirrorHint,c.cfi.valid,(unsigned long)c.cfi.bytes,c.cfi.commandSet,c.cfi.encoding,c.cfi.stride,(unsigned long)c.cfi.bufferBytes);
     for(unsigned i=0;i<c.cfi.count;++i)appendFormat(result,"CFI_region_%u=%lu x %lu\n",i,(unsigned long)c.cfi.regions[i].count,(unsigned long)c.cfi.regions[i].bytes);
     appendFormat(result,"ID_match=%d\nJEDEC_raw=%04X:%04X:%04X:%04X\nprofile_matches=%u\nprofiles=%s\nprofile_min=%lu\nprofile_max=%lu\nROM_limit=%lu\ncapacity_uncertain=%d\nspecial=%d\nSAVE_hint=%s\nSAVE_type=%s\nSAVE_bytes=%lu\nSAVE_tested=%d\nSAVE_source=%s\nSAVE_raw_id=%04X\n",

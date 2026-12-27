@@ -48,6 +48,19 @@ struct SaveInfo {
     uint16_t rawId=0;
     const char* source="unknown";
 };
+// Validate the declared protocol before comparing capacities. A zero-sized
+// requirement is meaningful only for a game explicitly classified as None.
+inline bool knownSaveSize(const SaveInfo& s){
+    switch(s.type){
+    case SaveType::None:return s.bytes==0;
+    case SaveType::Sram:return s.bytes>=256&&s.bytes<=SaveWindow&&!(s.bytes&(s.bytes-1));
+    case SaveType::Eeprom4K:return s.bytes==512;
+    case SaveType::Eeprom64K:return s.bytes==8192;
+    case SaveType::Flash64K:return s.bytes==64*KiB;
+    case SaveType::Flash128K:return s.bytes==128*KiB;
+    default:return false;
+    }
+}
 struct Region {uint32_t count=0, bytes=0;};
 struct Cfi {
     bool valid=false;

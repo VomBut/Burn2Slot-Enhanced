@@ -415,7 +415,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
 // Single-operation workflow for manually confirmed plain NOR + SRAM/FRAM hardware.
 // No SAVE protocol guessing or patching; buffer support is probed only after preflight.
 static bool quickFileEligible(const RomInfo& r){
-    return r.ok&&r.headerOk&&!r.rtcHint&&(r.save.type==SaveType::None||r.save.type==SaveType::Sram)&&r.save.bytes<=SaveWindow;
+    return r.ok&&r.headerOk&&!r.rtcHint&&(r.save.type==SaveType::None||r.save.type==SaveType::Sram)&&knownSaveSize(r.save);
 }
 // Roll out the new protocol only to the exact geometry and raw ID seen in
 // B3140001.TXT. All other supported carts keep v0.3.14's two-erase path.
