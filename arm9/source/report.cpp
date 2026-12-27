@@ -104,7 +104,7 @@ static bool numbered(const std::string& dir,const std::string& body,Receipt& out
         out.name=leaf(prefix,i);
         // Never pair a fresh B with a recovery file from another run.
         if(prefix[0]=='B'){
-            auto recovery=dir+leaf("R320",i);
+            auto recovery=dir+leaf("R321",i);
             // Check both reservations before opening B. Keep O_EXCL for late collisions.
             if(!absent(recovery.c_str())||
                !absent(recovery.replace(recovery.size()-3,3,"TMP").c_str())){
@@ -120,13 +120,13 @@ static bool numbered(const std::string& dir,const std::string& body,Receipt& out
     out.stage="no free name";out.error=EEXIST;return false;
 }
 bool writeNumbered(const std::string& dir,const std::string& body,Receipt& out,StoreFn store){
-    if(!numbered(dir,body,out,store,"B320",0))return false;
+    if(!numbered(dir,body,out,store,"B321",0))return false;
     // Protect the last B report if the final directory entry is lost on power-off.
     // A separate exclusive write and readback is still not a persistence guarantee.
     std::string copy=out.name;copy[0]='R';
     const char* stage=nullptr;int error=0;
     if(!storeTxt((dir+copy).c_str(),body,&stage,&error)){
-        out.stage="backup R320";out.error=error?error:EIO;return false;
+        out.stage="backup R321";out.error=error?error:EIO;return false;
     }
     if(!verify((dir+out.name).c_str(),body)){
         out.stage="B recheck";out.error=errno?errno:EIO;return false;
@@ -135,12 +135,12 @@ bool writeNumbered(const std::string& dir,const std::string& body,Receipt& out,S
 }
 bool writeSuiteReport(const std::string& dir,const std::string& body,Receipt& out){
     int last;
-    if(!newest(dir,"S320",last)){out={};out.stage="suite directory";out.error=errno;return false;}
-    return numbered(dir,body,out,storeTxt,"S320",unsigned(last+1));
+    if(!newest(dir,"S321",last)){out={};out.stage="suite directory";out.error=errno;return false;}
+    return numbered(dir,body,out,storeTxt,"S321",unsigned(last+1));
 }
 static std::string sample(unsigned index){
     static const unsigned sizes[]={255,511,512,513,1023,1024,2048,2071,4096,8193};
-    std::string body="B2S SD test "+leaf("T320",index)+"\n";
+    std::string body="B2S SD test "+leaf("T321",index)+"\n";
     while(body.size()<sizes[index%10]-11)body+=char('A'+(body.size()+index)%26);
     return body+"REPORT_END\n";
 }
@@ -148,12 +148,12 @@ static std::string sample(unsigned index){
 bool sdBatch(const std::string& dir,bool create,Receipt& out,unsigned& count,Progress cb){
     if(cb)cb(create?"SD CREATE":"SD VERIFY",0,10);
     count=0;out={};int last;
-    if(!newest(dir,"T320",last)){out.error=errno;out.stage="SD directory";return false;}
+    if(!newest(dir,"T321",last)){out.error=errno;out.stage="SD directory";return false;}
     last=last<0?-10:last/10*10;
     int start=create?last+10:last;
     if(start<0||start>=10000){out.error=create?ENOSPC:ENOENT;out.stage="batch";return false;}
     for(int k=0;k<10;++k){
-        unsigned idx=start+k;out.name=leaf("T320",idx);
+        unsigned idx=start+k;out.name=leaf("T321",idx);
         auto path=dir+out.name,body=sample(idx);describe(out,body);
         if(create){
             if(!storeTxt(path.c_str(),body,&out.stage,&out.error))return false;
@@ -206,9 +206,9 @@ bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb){
     trace.priorBytes=trace.priorCrc=0;
     auto fail=[&](const char* stage,int e){trace.sdStage=stage;trace.sdError=e;return false;};
     int last;
-    if(!newest(dir,"S320",last))return fail("suite directory",errno);
+    if(!newest(dir,"S321",last))return fail("suite directory",errno);
     if(last<0)return fail("no suite",ENOENT);
-    trace.priorName=leaf("S320",last);
+    trace.priorName=leaf("S321",last);
     auto path=dir+trace.priorName;
     struct stat st;
     if(stat(path.c_str(),&st))return fail("previous stat",errno);
@@ -220,18 +220,22 @@ bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb){
     const std::string tail="\nREPORT_END\n";
     auto pos=body.rfind("\nBODY_CRC32=");
     uint32_t crc=0;
-    if(body.find("Burn2Slot Enhanced v0.3.20 EXPERIMENTAL\n")!=0||
+    if(body.find("Burn2Slot Enhanced v0.3.21 EXPERIMENTAL\n")!=0||
        pos==std::string::npos||pos+12+8+tail.size()!=body.size()||body.substr(pos+12+8)!=tail||
        !number(field(body,"BODY_CRC32"),16,crc)||
        crc!=(crc32Update(0xffffffffu,(const uint8_t*)body.data(),pos+1)^0xffffffffu))
         return fail("previous CRC/footer",EIO);
+    uint32_t bytes=0,romCrc=0;
     auto mode=field(body,"SESSION_mode");
     if((mode!="suite_read"&&mode!="suite_write")||field(body,"SESSION_checks")!="PASS"||
        field(body,"SESSION_SD_passed")!="1"||field(body,"READBACK_passed")!="1"||
-       !number(field(body,"ROM_file_bytes"),10,trace.priorBytes)||trace.priorBytes<0xc0||trace.priorBytes>MaxRom||
-       !number(field(body,"ROM_crc"),16,trace.priorCrc))
+       !number(field(body,"ROM_file_bytes"),10,bytes)||bytes<0xc0||bytes>MaxRom||
+       !number(field(body,"ROM_crc"),16,romCrc))
         return fail("previous incomplete",EINVAL);
-    if(field(body,"SESSION_SD_created")!="10"||field(body,"SESSION_SD_rechecked")!="10"||
+    if(field(body,"SESSION_SD_attempted")!="1"||field(body,"SESSION_SD_error")!="0"||
+       field(body,"SESSION_SD_stage")!="verified"||field(body,"READBACK_attempted")!="1"||
+       field(body,"READBACK_first_bad")!="FFFFFFFF"||
+       field(body,"SESSION_SD_created")!="10"||field(body,"SESSION_SD_rechecked")!="10"||
        field(body,"SESSION_FILE_READ")!="PASS"||field(body,"SESSION_READBACK")!="PASS"||
        field(body,"READBACK_complete")!="1"||field(body,"READBACK_bad_bytes")!="0")
         return fail("inconsistent stages",EINVAL);
@@ -242,17 +246,19 @@ bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb){
     for(const char* key:{"READBACK_expected_crc","READBACK_file_crc","READBACK_cart_crc"})
         if(field(body,key)!=field(body,"ROM_crc"))return fail("inconsistent CRC",EINVAL);
     auto lastName=field(body,"SESSION_SD_last");
-    int index=fileIndex(lastName.c_str(),"T320");
-    if(index<0||index%10!=9||leaf("T320",index)!=lastName)return fail("bad batch ID",EINVAL);
+    int index=fileIndex(lastName.c_str(),"T321");
+    if(index<0||index%10!=9||leaf("T321",index)!=lastName)return fail("bad batch ID",EINVAL);
     std::string summary="PREVIOUS_mode="+mode+"\nPREVIOUS_checks=PASS\n";
     for(const char* key:{"AUTO_before_report_ms","AUTO_NOR_ms","AUTO_WRITE_ms","ERASE_verified_count","READBACK_checked_bytes","READBACK_bad_bytes","ROM_test_passes","SAVE_test_passes"}){
         auto v=field(body,key);uint32_t value;
         if(!number(v,10,value))return fail("previous metrics",EINVAL);
         summary+=std::string("PREVIOUS_")+key+"="+v+"\n";
     }
+    // Commit metadata only after the whole report passes, before checking T files.
+    trace.priorBytes=bytes;trace.priorCrc=romCrc;
     trace.priorSummary=summary;trace.priorValid=true;
     for(int k=index-9;k<=index;++k){
-        trace.sdFile=leaf("T320",k);
+        trace.sdFile=leaf("T321",k);
         if(!verify((dir+trace.sdFile).c_str(),sample(k)))return fail("previous test file",errno);
         ++trace.sdVerified;
         if(cb)cb("SD VERIFY",trace.sdVerified,10);
