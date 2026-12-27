@@ -67,6 +67,95 @@ static void run(SessionMode m,bool write=false){
     if(!write)assert(bus.romWrites==oldROM&&bus.saveWrites==oldSave);
     assert(row(0).find("  ")!=0&&row(18).find("B:")==0);
 }
+// SD-01: independent whole-file CRC, including the report footer.
+static uint32_t diskCrc(const std::string& bytes){
+    uint32_t value=0xffffffffu;
+    for(unsigned char c:bytes){
+        value^=c;
+        for(int bit=0;bit<8;++bit)value=(value>>1)^((value&1)?0xedb88320u:0u);
+    }
+    return ~value;
+}
+static std::string verifyReceipt(bool dashboard){
+    assert(!reportError&&!receipt.error&&receipt.attempts==1);
+    assert(lastReport==receipt.name&&std::string(reportStage)=="verified");
+    const auto bytes=readFile(base+"/"+lastReport);
+    assert(bytes.size()==receipt.bytes&&diskCrc(bytes)==receipt.crc);
+    assert(bytes.size()>=11&&bytes.compare(bytes.size()-11,11,"REPORT_END\n")==0);
+    char sizeCrc[48];
+    snprintf(sizeCrc,sizeof sizeCrc,"%u B %s%08X",receipt.bytes,dashboard?"":" CRC ",receipt.crc);
+    if(dashboard)assert(row(16).find(lastReport+" "+sizeCrc)==0);
+    else{
+        std::string screen;
+        for(unsigned y=0;y<b2sui::Rows;++y)screen+=row(y)+"\n";
+        assert(screen.find(lastReport)!=std::string::npos&&screen.find(sizeCrc)!=std::string::npos);
+    }
+    return bytes;
+}
+static void reportRecovery(const std::string& root,bool language,bool exhausted){
+    ru=language;
+    base=root+(ru?"/ru":"/en")+(exhausted?"-full":"-offline");
+    assert(fs::create_directory(base));
+    const auto firstDir=base;
+    const auto writes=bus.romWrites,saves=bus.saveWrites,erases=bus.erasures,programs=bus.programs;
+    auto unchanged=[&](){
+        assert(bus.romWrites==writes&&bus.saveWrites==saves);
+        assert(bus.erasures==erases&&bus.programs==programs);
+    };
+    run(SessionMode::SuiteRead);
+    assert(cart.readback.passed&&cart.session.sdPassed&&lastReport=="S3180000.TXT");
+    const auto first=verifyReceipt(true);
+    const auto oldBatch=cart.session.sdFile;
+    assert(oldBatch=="T3180009.TXT");
+    unchanged();
+
+    // Reserve the last number with a valid earlier suite. In the other case
+    // only the final report's mount flag is off, not the host filesystem.
+    const auto previous=exhausted?"S3189999.TXT":"S3180000.TXT";
+    if(exhausted)fs::copy_file(base+"/"+lastReport,base+"/"+previous);
+    else sdReady=false;
+    run(SessionMode::SuiteRead);
+    assert(cart.readback.passed&&cart.session.sdPassed&&cart.session.sdFile=="T3180019.TXT");
+    assert(quickDash.lines[unsigned(QuickStage::Report)].state==QuickState::Failed);
+    const auto failedStage=std::string(exhausted?"no free name":"not mounted");
+    const int expectedError=exhausted?EEXIST:EIO;
+    assert(reportError==expectedError&&reportStage==failedStage&&receipt.attempts==0);
+    assert(row(16).find("SD: "+failedStage+" ("+std::to_string(expectedError)+")")==0);
+    assert(row(16).find("S318")==std::string::npos&&!fs::exists(base+"/S3180001.TXT"));
+    if(exhausted)assert(lastReport.empty()&&receipt.error==EEXIST);
+    else assert(lastReport=="SD error"&&!receipt.bytes&&!receipt.crc&&!reportMs);
+    assert(readFile(base+"/"+previous)==first);
+    unchanged();
+
+    // Same calls as SaveReport in main.cpp. No new selection or suite run.
+    sdReady=true;
+    if(exhausted){base=firstDir+"-fresh";assert(fs::create_directory(base));}
+    const auto before=picks;
+    const auto result=currentReport();
+    assert(report());resultView();
+    assert(picks==before&&lastReport=="B3180000.TXT"&&cart.readback.passed);
+    const auto manual=verifyReceipt(false);
+    assert(manual==result&&manual.find("SESSION_REPORT=FAIL\n")!=std::string::npos);
+    assert(manual.find("SESSION_SD_last=T3180019.TXT\n")!=std::string::npos);
+    assert(readFile(firstDir+"/S3180000.TXT")==first&&readFile(firstDir+"/"+previous)==first);
+    assert(!fs::exists(base+"/T3180020.TXT"));
+    unchanged();
+
+    run(SessionMode::Review);
+    if(exhausted){
+        assert(cart.session.priorName.empty()&&!cart.session.priorValid&&!cart.readback.attempted);
+        assert(cart.session.sdError==ENOENT&&!cart.session.sdPassed);
+        base=firstDir;
+        run(SessionMode::Review);
+    }
+    assert(cart.session.priorName==previous&&cart.session.sdFile==oldBatch);
+    assert(cart.session.priorMatched&&cart.session.sdVerified==10&&cart.readback.passed);
+    assert(readFile(firstDir+"/"+previous)==first);
+    unchanged();
+    printf("PASS SD-01 %s: %s -> B318 only; Y %suses %s / %s, no cart writes\n",
+           ru?"RU":"EN",failedStage.c_str(),exhausted?"finds no suite in fresh dir, original dir ":"",
+           previous,oldBatch.c_str());
+}
 int main(int argc,char** argv){
     char root[]="/tmp/b318-session-XXXXXX";assert(mkdtemp(root));base=root;
     auto cwd=fs::current_path();
@@ -181,6 +270,10 @@ int main(int argc,char** argv){
     run(SessionMode::Review);
     assert(cart.session.priorValid&&!cart.session.sdPassed&&cart.session.sdVerified==2&&!cart.readback.attempted);
     cart=initialCart;
+    assert(diskCrc("123456789")==0xcbf43926u);
+    for(bool language:{true,false})for(bool exhausted:{false,true})
+        reportRecovery(root,language,exhausted);
+    base=root;ru=false;cart=initialCart;
     // Explicit compare reports the exact first byte, no second screen.
     bus.rom.back()^=1;bus.rom[data.size()/2-1]^=0x100;
     run(SessionMode::Compare);
