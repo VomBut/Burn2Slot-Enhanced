@@ -4,6 +4,9 @@ Project: B2S (independent from GBA localization/classifier)
 Latest cloud candidate: v0.3.18; real Nintendo DS validation: BLOCKED until owner can test.
 Last real-hardware validated build: v0.3.15, on the owner's single known test cartridge.
 
+## Coordination · checkpoint-022 (2026-12-28)
+[WORK_PLAN.md](WORK_PLAN.md) defines 12 handoff-ready tasks. Start with SD-01 (report recovery), independent SD-02, REV-01, SAFE-01 and BUILD-01 can run alongside it. No assignments made by this document. Code baseline 36f687d8534dddc333893b2d5852c9eddfe7d7b9, use the r2 archive below. Documentation only. No new firmware or hardware results.
+
 ## Authoritative immutable artifacts (ChatGPT Library /B2S)
 - v0.3.18 source ZIP SHA-256: `cae29cfc3d01cac1e9888311941c64b1ce35d672da49c6ebc2eddc914af9da6e`, 467693 B. [Library source](https://chatgpt.com/library?file_id=libfile_fde3_f-0629654d9b948191b7e59063f5d594d0_c6ca065296f08191a50f722514dafeec&account_id=personal).
 - v0.3.18 NDS SHA-256: `34b835cb6c717f70bfd8ef4afce5ed250dc9b6ed1f006748c82c839827f352de`, 416768 B. [Library NDS](https://chatgpt.com/library?file_id=libfile_fde3_f-0ac366406a0c81919b90fbed7808f302_c6ca065296f08191a50f722514dafeec&account_id=personal).
