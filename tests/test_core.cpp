@@ -167,6 +167,39 @@ int main(){
     fclose(f);
     cc.save=testSram(conflict,cc.saveTest);CHECK(canBuffer(cc)&&canProgram(cc,r));
     f=romFile(data);CHECK(programRom(conflict,cc,f,r,nullptr,reason,true)&&conflict.bufferCount>0&&!strcmp(reason,"verified (buffered)"));fclose(f);
+    // Request B inside both programming loops, after a whole command.
+    for(bool fast:{false,true}){
+        static WriteStop stopped;
+        stopped={};
+        auto interrupt=[](const char* phase,uint32_t done,uint32_t){
+            if(!strcmp(phase,"WRITE")&&done>=16384)stopped.requested=true;
+        };
+        FakeBus target;
+        auto bytes=data;std::fill(bytes.begin()+256,bytes.begin()+16380,0x31);
+        std::fill(bytes.begin()+16400,bytes.end(),0x32);
+        FILE* src=romFile(bytes);auto input=analyzeRom(src);
+        CHECK(!programRom(target,cc,src,input,interrupt,reason,fast,nullptr,nullptr,nullptr,&stopped));
+        CHECK(stopped.stopped&&target.erasures==1&&target.stage==0&&target.mode==FakeBus::Read);
+        CHECK(target.rom[15000]==0xffff&&target.saveWrites==0);
+        CHECK(fast?target.bufferCount>0:target.programs>0);
+        fclose(src);
+    }
+    for(bool optimized:{false,true}){
+        FakeBus target;Cart c=inspect(target,true);
+        static WriteStop token;token={};
+        auto cancelNor=[](const char*,uint32_t,uint32_t){token.requested=true;};
+        CHECK(!(optimized?testNorAuto(target,c,cancelNor,nullptr,&token):testNor(target,c,false,cancelNor,nullptr,false,&token)));
+        CHECK(token.stopped&&!c.romTest.passed&&c.capacityUncertain&&target.erasures==1&&target.stage==0);
+    }
+    {
+        FakeBus target;
+        static WriteStop ticket;ticket={};
+        MemoryTest test;SaveTrace trace;
+        auto halt=[](const char*,uint32_t done,uint32_t){if(done==1)ticket.requested=true;};
+        auto result=testSramAdaptive(target,test,trace,halt,&ticket);
+        CHECK(ticket.stopped&&!result.tested&&!test.passed&&test.passes==1&&!trace.fullAttempted);
+        CHECK(!target.erasures&&!target.romWrites);
+    }
     // Auto chooses eligible buffers only after three complete pattern checks;
     // it retries words only with verified array-mode evidence.
     auto autoWrite=[&](FakeBus::BufferFault fault,unsigned at,bool expected,const char* mode){

@@ -29,6 +29,17 @@ struct MemoryTest {
     uint32_t elapsedMs=0;
     const char* reason="not tested";
 };
+// A request is acknowledged only between completed commands. Errors win.
+struct WriteStop {
+    bool requested=false, stopped=false;
+    void (*poll)()=nullptr;
+    bool checkpoint(){
+        if(!requested&&poll)poll();
+        if(requested)stopped=true;
+        return stopped;
+    }
+};
+inline bool stopWrite(WriteStop* s){return s&&s->checkpoint();}
 using Progress = void(*)(const char*,uint32_t,uint32_t);
 struct SaveInfo {
     SaveType type=SaveType::Unknown;
@@ -125,14 +136,14 @@ uint16_t decode(uint16_t v,unsigned mode);
 Cfi parseCfi(const uint8_t* p,size_t n);
 Cart inspect(Bus& bus,bool commands,const ExternalProfiles* extra=nullptr);
 SaveInfo testSram(Bus& bus,MemoryTest& test,Progress cb=nullptr);
-SaveInfo testSramAdaptive(Bus& bus,MemoryTest& test,SaveTrace& trace,Progress cb=nullptr);
+SaveInfo testSramAdaptive(Bus& bus,MemoryTest& test,SaveTrace& trace,Progress cb=nullptr,WriteStop* stop=nullptr);
 SaveInfo testFlashSave(Bus& bus,MemoryTest& test,Progress cb=nullptr);
 SaveInfo testSaveAuto(Bus& bus,MemoryTest& test,Progress cb=nullptr);
 SaveInfo testEeprom(Bus& bus,uint32_t bytes,MemoryTest& test,Progress cb=nullptr);
 bool clearEeprom(Bus& bus,uint32_t bytes);
 bool clearSave(Bus& bus,const SaveInfo& save);
 bool saveReport(const char* path,const Cart& cart,const RomInfo* rom,const char** stage=nullptr,int* error=nullptr);
-RomInfo analyzeRom(FILE* fp,Progress cb=nullptr,const char* phase="READ ROM");
+RomInfo analyzeRom(FILE* fp,Progress cb=nullptr,const char* phase="READ ROM",WriteStop* stop=nullptr);
 Fit compatibility(const Cart& cart,const RomInfo& rom);
 std::string formatReport(const Cart& cart,const RomInfo* rom);
 bool exportReport(FILE* file,const Cart& cart,const RomInfo* rom);

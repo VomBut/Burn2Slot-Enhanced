@@ -16,6 +16,7 @@
 #include "menu_model.h"
 #include "readback.h"
 #include "report_io.h"
+#include "write_alert.h"
 #define iprintf printBottom
 using namespace b2se;
 static bool clockOk=false;
@@ -67,6 +68,31 @@ static DsBus bus;
 static Cart cart;static RomInfo selected;static std::string filename,base,lastReport;
 static bool hasRom=false,fault=false,sdReady=false;
 static Receipt receipt;
+static WriteStop writeStop;
+static bool writing=false;
+static void pollControls(){
+    scanKeys();
+    const unsigned key=keysDown();
+    if(key&KEY_SELECT)toggleScreens();
+    if(writing&&(key&KEY_B)&&!writeStop.requested){
+        writeStop.requested=true;
+        iprintf("\x1b[15;0H                                \x1b[15;0H%s",tr("Остановка...","Stopping..."));
+    }
+}
+static void beginWrite(){
+    writeStop={};writeStop.poll=pollControls;writing=true;
+    iprintf("\x1b[15;0H%s",tr("B: остановить без отката","B: stop (no rollback)"));
+}
+static void finishWrite(){
+    writing=false;
+    if(writeStop.stopped){
+        cart.programmed=false;cart.romTest.passed=false;
+        cart.operation="cancelled by B; ROM/SAVE may be incomplete";
+    }
+}
+static void notifyWrite(bool ok,bool saved){
+    playAlert(!saved?Alert::Error:writeStop.stopped?Alert::Cancelled:ok?Alert::Done:Alert::Error);
+}
 static bool closeRequested=false;
 static uint32_t reportMs=0;
 static const char* reportStage="not saved";static int reportError=0;
@@ -87,7 +113,7 @@ static const char* fitRu(Fit f){switch(f){
     case Fit::SaveTooSmall:return tr("Мало SAVE","SAVE too small");case Fit::NeedsPatch:return tr("Нужен патч SAVE","SAVE patch needed");
     case Fit::Compatible:return tr("ROM/SAVE подходят","ROM/SAVE compatible");default:return tr("Не подтверждено","Not confirmed");}}
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.3.18\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.3.18\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.3.19\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.3.19\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -115,6 +141,8 @@ static void details(){
     iprintf(tr("Отчёт: %s\n","Report: %s\n"),lastReport.empty()?"--":lastReport.c_str());
     if(reportError)iprintf("SD: %.20s (%d)\n",reportStage,reportError);
     else if(!lastReport.empty())iprintf("%lu B  CRC %08lX\n",(unsigned long)receipt.bytes,(unsigned long)receipt.crc);
+    if(cart.operation.find("cancelled by B")==0)
+        iprintf("\x1b[15;0H%s",tr("Отмена! Проверьте ROM и SAVE","Stopped! Check ROM and SAVE"));
     iprintf("\x1b[16;0H%s",tr("X: полный отчёт на экране","X: full report on screen"));
     iprintf("\x1b[17;0H%s",tr("A/B: назад  SELECT: экран","A/B: back  SELECT: screen"));
 }
@@ -185,7 +213,7 @@ static void sdTest(){
 static void result(){report();resultView();}
 static void progress(const char* what,uint32_t done,uint32_t total){
     static std::string lastStage;static unsigned lastPercent=101;
-    scanKeys();if(keysDown()&KEY_SELECT)toggleScreens();
+    pollControls();
     unsigned percent=total?unsigned(uint64_t(done)*100/total):0;
     if(percent>100)percent=100;
     if(done&&lastStage==what&&lastPercent==percent)return;
@@ -280,7 +308,7 @@ static bool pickRom(){
     for(;;)if(getKey()&(KEY_A|KEY_B))return hasRom;
 }
 static void flash(){
-    if(!hasRom||!canProgram(cart,selected)){iprintf(tr("\x1b[2JЗапись не разрешена.\nНужны активный NOR-тест,\nсовместимый ROM и SAVE.\nНеизвестные платы запрещены.\n","\x1b[2JProgramming blocked.\nActive NOR test required.\nROM and SAVE must match.\nUnknown boards blocked.\n"));waitKey();return;}
+    if(!hasRom||!canProgram(cart,selected)){playAlert(Alert::Error);iprintf(tr("\x1b[2JЗапись не разрешена.\nНужны активный NOR-тест,\nсовместимый ROM и SAVE.\nНеизвестные платы запрещены.\n","\x1b[2JProgramming blocked.\nActive NOR test required.\nROM and SAVE must match.\nUnknown boards blocked.\n"));waitKey();return;}
     if(!confirm(tr("ЭКСПЕРИМЕНТАЛЬНАЯ ЗАПИСЬ\nСтарые данные уничтожатся.\nТолько тестовый картридж.\nНе отключать питание.","EXPERIMENTAL PROGRAMMING\nOld data will be erased.\nTest cartridges only.\nDo not power off.")))return;
     bool buffered=false;
     if(canBuffer(cart)){
@@ -290,9 +318,14 @@ static void flash(){
     FILE* f=fopen(filename.c_str(),"rb");const char* reason="open failed";
     iprintf(tr("\x1b[2JЗапись игры...\nНе отключать питание.\n","\x1b[2JProgramming game...\nDo not power off.\n"));
     cart.writeTrace={};cart.writeTrace.mode=buffered?"manual buffer":"manual word";
-    cart.programmed=f&&programRom(bus,cart,f,selected,progress,reason,buffered);if(f)fclose(f);
+    beginWrite();
+    cart.programmed=f&&programRom(bus,cart,f,selected,progress,reason,buffered,nullptr,nullptr,nullptr,&writeStop);
+    if(f)fclose(f);
+    if(cart.programmed&&stopWrite(&writeStop))cart.programmed=false;
     if(cart.programmed&&selected.save.type!=SaveType::None&&!clearSave(bus,cart.save)){cart.programmed=false;reason="SAVE init failed";}
-    cart.operation=reason;if(!cart.programmed)cart.romTest.passed=false;report();resultView();
+    cart.operation=reason;if(!cart.programmed)cart.romTest.passed=false;
+    finishWrite();
+    bool saved=report();notifyWrite(cart.programmed,saved);resultView();
 }
 static QuickDashboard quickDash;
 static SessionMode runMode=SessionMode::QuickWrite;
@@ -350,7 +383,7 @@ static void quickDrawAll(){
 }
 static void quickSdProgress(const char* phase,uint32_t done,uint32_t total){
     (void)total;
-    scanKeys();if(keysDown()&KEY_SELECT)toggleScreens();
+    pollControls();
     if(!strcmp(phase,"SD CREATE"))sdCreateProgress=done;
     else if(!strcmp(phase,"SD VERIFY"))sdVerifyProgress=done;
     drawSessionHeader();
@@ -368,7 +401,7 @@ static void quickEvent(QuickStage stage,QuickState state){
     }
 }
 static void quickProgress(const char* what,uint32_t done,uint32_t total){
-    scanKeys();if(keysDown()&KEY_SELECT)toggleScreens();
+    pollControls();
     QuickStage stage;
     if(!strcmp(what,"READ ROM"))stage=QuickStage::ReadSD;
     else if(!strcmp(what,"CHECK ROM")){
@@ -439,7 +472,11 @@ static void quickFinished(){
         iprintf("%s",tr("Авто только для SRAM/FRAM","Auto requires SRAM/FRAM"));
     iprintf("\x1b[13;0H                                \x1b[13;0H%s",success?tr("Все этапы выполнены","All stages passed"):tr("Есть незавершённые этапы","Some stages did not pass"));
     iprintf("\x1b[14;0H                                \x1b[14;0H%s",writesCart(runMode)?tr("Холодный старт: отдельно","Cold boot: separate test"):tr("ROM и SAVE не изменялись","ROM and SAVE unchanged"));
-    if(writesCart(runMode))iprintf("\x1b[15;0H%s",tr("SAVE в игре: отдельно","In-game save: separate test"));
+    if(writesCart(runMode))iprintf("\x1b[15;0H                                \x1b[15;0H%s",tr("SAVE в игре: отдельно","In-game save: separate test"));
+    if(writesCart(runMode)&&writeStop.stopped){
+        iprintf("\x1b[13;0H                                \x1b[13;0H%s",tr("Остановлено кнопкой B","Stopped by B"));
+        iprintf("\x1b[14;0H                                \x1b[14;0H%s",tr("ROM/SAVE могут быть неполными","ROM/SAVE may be incomplete"));
+    }
     if(reportError)iprintf("\x1b[16;0HSD: %.18s (%d)",reportStage,reportError);
     else iprintf("\x1b[16;0H%s %lu B %08lX",lastReport.c_str(),(unsigned long)receipt.bytes,(unsigned long)receipt.crc);
     iprintf(tr("\x1b[17;0HВсего %lu с  TXT %lu мс","\x1b[17;0HTotal %lu s  TXT %lu ms"),
@@ -474,6 +511,7 @@ static void runSession(SessionMode mode){
     cart.session={};cart.session.mode=sessionName(mode);cart.session.readOnly=!write;cart.timing.active=true;
     runMode=mode;quickDash.prepare(mode);sdCreateProgress=sdVerifyProgress=0;sdGateRunning=false;
     autoStart=bus.clockMs();quickDrawAll();
+    if(write)beginWrite();
     bool gate=true;
     if(isSuite(mode)){
         uint32_t t=bus.clockMs();sdGateRunning=true;
@@ -485,10 +523,10 @@ static void runSession(SessionMode mode){
         // A clock failure never authorizes destructive work (also checked
         // before the destructive picker). A read-only suite may still run.
     }
-    if(gate){
+    if(gate&&(!write||!stopWrite(&writeStop))){
         FILE* f=fopen(filename.c_str(),"rb");bool ok=false;
         if(write){
-            ok=quickProgramSramFromFile(bus,cart,f,selected,quickProgress,quickEvent,quickDetect);
+            ok=quickProgramSramFromFile(bus,cart,f,selected,quickProgress,quickEvent,quickDetect,&writeStop);
             hasRom=selected.ok;
         }else{
             quickEvent(QuickStage::ReadSD,QuickState::Running);
@@ -503,7 +541,7 @@ static void runSession(SessionMode mode){
         }
         if(ok){
             quickEvent(QuickStage::Readback,QuickState::Running);
-            cart.readback=compareRom(bus,cart,f,selected,quickProgress);
+            cart.readback=compareRom(bus,cart,f,selected,quickProgress,write?&writeStop:nullptr);
             quickEvent(QuickStage::Readback,cart.readback.passed?QuickState::Passed:QuickState::Failed);
             if(!write)cart.operation=std::string("read-only: ")+cart.readback.reason;
         }
@@ -511,6 +549,7 @@ static void runSession(SessionMode mode){
     }
     for(unsigned i=0;i<unsigned(QuickStage::Report);++i)
         if(quickDash.lines[i].state==QuickState::Running)quickElapsed(QuickStage(i));
+    if(write)finishWrite();
     quickDash.abort(); // mark failed/skip without hiding prior stage results
     for(unsigned i=0;i<QuickCount;++i)quickDrawLine(QuickStage(i));
     quickEvent(QuickStage::Report,QuickState::Running);
@@ -520,6 +559,8 @@ static void runSession(SessionMode mode){
     quickEvent(QuickStage::Report,saved?QuickState::Passed:QuickState::Failed);
     recordSessionStages(); // X details now include the actual receipt status
     topStatus();quickFinished();
+    if(write)notifyWrite(cart.programmed&&quickDash.completed()&&cart.readback.passed&&
+                         (!isSuite(mode)||(clockOk&&cart.session.sdPassed)),saved);
     for(;;){
         unsigned k=getKey();if(k&(KEY_A|KEY_B))break;
         if(k&KEY_START){closeRequested=true;break;}
@@ -535,7 +576,7 @@ static void suiteMenu(){
         if(k&KEY_A){runSession(SessionMode::SuiteRead);return;}
         if(k&KEY_Y){runSession(SessionMode::Review);return;}
         if(k&KEY_X){
-            if(!clockOk||fault){iprintf("%s",tr("\nЗапись запрещена\n","\nWrites blocked\n"));waitKey();return;}
+            if(!clockOk||fault){playAlert(Alert::Error);iprintf("%s",tr("\nЗапись запрещена\n","\nWrites blocked\n"));waitKey();return;}
             runSession(SessionMode::SuiteWrite);return;
         }
     }
@@ -544,7 +585,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.3.18","B2S v0.3.18 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.3.19","B2S v0.3.19 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);
@@ -559,7 +600,7 @@ static void menu(bool advanced,unsigned cursor){
 }
 #ifndef B2SE_TEST_HOST
 int main(int argc,char** argv){
-    (void)argc;(void)argv;initGraphics();startClock();sdReady=fatInitDefault(); // restore v0.3 hardware-confirmed FAT/DLDI initialization
+    (void)argc;(void)argv;initGraphics();soundEnable();startClock();sdReady=fatInitDefault(); // restore v0.3 hardware-confirmed FAT/DLDI initialization
     if(!sdReady){iprintf(tr("Ошибка microSD / DLDI.\nПерезапустите с Slot-1.\n","microSD / DLDI error.\nRestart using Slot-1.\n"));waitKey();return 1;}
     char cwd[1024];base=getcwd(cwd,sizeof(cwd))?cwd:"/";
     if(!gbacartOpen()){iprintf(tr("Slot-2 недоступен.\nНужна DS / DS Lite.\n","Slot-2 unavailable.\nUse DS / DS Lite.\n"));waitKey();return 1;}
@@ -584,7 +625,7 @@ int main(int argc,char** argv){
                 switch(action){
                 case Action::SdTest:sdTest();break;
                 case Action::Results:resultView();break;
-                case Action::SaveReport:report();resultView();break;
+                case Action::SaveReport:if(!report())playAlert(Alert::Error);resultView();break;
                 case Action::Diagnostics:advanced=true;cur=0;break;
                 case Action::Identify:scanNor();break;
                 case Action::NorAddresses:activeNor(false);break;

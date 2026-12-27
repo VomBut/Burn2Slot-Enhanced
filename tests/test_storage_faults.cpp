@@ -69,8 +69,8 @@ int main(){
     Receipt receipt;
     fault=Fault::Zero;assert(!writeSuiteReport(dir,body,receipt));fault=Fault::None;
     assert(receipt.attempts==2&&receipt.error==EIO&&receipt.firstError==EIO);
-    assert(fs::file_size(dir+"S3180000.TXT")==0&&fs::file_size(dir+"S3180001.TXT")==0);
-    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3180002.TXT");
+    assert(fs::file_size(dir+"S3190000.TXT")==0&&fs::file_size(dir+"S3190001.TXT")==0);
+    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3190002.TXT");
     fs::remove_all(root);
     puts("PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, no overwrites");
 }

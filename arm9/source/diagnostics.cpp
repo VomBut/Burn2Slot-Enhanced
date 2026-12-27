@@ -239,7 +239,7 @@ static SaveInfo dbSave(const GameEntry& g){
     if(g.type>=countof(types))return {};
     return makeSave(types[g.type],g.saveBytes,"CRC32+length database");
 }
-RomInfo analyzeRom(FILE* fp,Progress cb,const char* phase){
+RomInfo analyzeRom(FILE* fp,Progress cb,const char* phase,WriteStop* stop){
     RomInfo r;if(!fp||fseek(fp,0,SEEK_END))return r;long size=ftell(fp);
     if(size<0xc0||size>long(MaxRom)||fseek(fp,0,SEEK_SET))return r;
     r.bytes=uint32_t(size);uint8_t hdr[0xc0];if(fread(hdr,1,sizeof(hdr),fp)!=sizeof(hdr))return r;
@@ -251,6 +251,7 @@ RomInfo analyzeRom(FILE* fp,Progress cb,const char* phase){
     const size_t tail=24, chunk=16384;std::vector<uint8_t> buf(chunk+tail);size_t carry=0;uint32_t read=0;
     if(cb)cb(phase,0,r.bytes);
     while(read<r.bytes){
+        if(stopWrite(stop))return {};
         size_t want=std::min<size_t>(chunk,r.bytes-read), got=fread(buf.data()+carry,1,want,fp);if(got!=want)return r;
         crc=crc32Update(crc,buf.data()+carry,got);read+=got;
         size_t n=carry+got;
@@ -290,7 +291,7 @@ static void appendFormat(std::string& s,const char* fmt,...){
 }
 std::string formatReport(const Cart& c,const RomInfo* r){
     std::string result;
-    appendFormat(result,"Burn2Slot Enhanced v0.3.18 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
+    appendFormat(result,"Burn2Slot Enhanced v0.3.19 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
       c.commanded,c.restored,c.headerOk,(unsigned long)c.mirrorHint,c.cfi.valid,(unsigned long)c.cfi.bytes,c.cfi.commandSet,c.cfi.encoding,c.cfi.stride,(unsigned long)c.cfi.bufferBytes);
     for(unsigned i=0;i<c.cfi.count;++i)appendFormat(result,"CFI_region_%u=%lu x %lu\n",i,(unsigned long)c.cfi.regions[i].count,(unsigned long)c.cfi.regions[i].bytes);
     appendFormat(result,"ID_match=%d\nJEDEC_raw=%04X:%04X:%04X:%04X\nprofile_matches=%u\nprofiles=%s\nprofile_min=%lu\nprofile_max=%lu\nROM_limit=%lu\ncapacity_uncertain=%d\nspecial=%d\nSAVE_hint=%s\nSAVE_type=%s\nSAVE_bytes=%lu\nSAVE_tested=%d\nSAVE_source=%s\nSAVE_raw_id=%04X\n",

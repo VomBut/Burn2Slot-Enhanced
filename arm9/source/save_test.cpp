@@ -15,8 +15,9 @@ static SaveInfo finish(MemoryTest& t,SaveType type,uint16_t id=0){
     SaveInfo s;s.rawId=id;s.source=t.reason;
     if(t.passed){s.type=type;s.bytes=t.bytes;s.tested=true;}return s;
 }
-static SaveInfo testSramPasses(Bus& b,MemoryTest& t,Progress cb,bool quick,uint32_t expectedCap=0){
+static SaveInfo testSramPasses(Bus& b,MemoryTest& t,Progress cb,bool quick,uint32_t expectedCap=0,WriteStop* stop=nullptr){
     t=MemoryTest{};t.attempted=true;
+    if(stopWrite(stop)){t.reason="SAVE cancelled";return finish(t,SaveType::Unknown);}
     // Only after explicit user selection of SRAM/FRAM. First establish a reproducible power-of-two alias.
     uint32_t cap=SaveWindow;
     for(uint32_t step=256;step<SaveWindow;step*=2){
@@ -43,6 +44,7 @@ static SaveInfo testSramPasses(Bus& b,MemoryTest& t,Progress cb,bool quick,uint3
         return quick?uint8_t((a^(a>>8)^0x5a)^(p?0xff:0)):pattern(a,p);
     };
     for(unsigned p=0;p<passes;++p){
+        if(stopWrite(stop)){t.reason="SAVE cancelled";return finish(t,SaveType::Unknown);}
         for(uint32_t a=0;a<cap;++a)b.writeSave(a,value(a,p));
         for(uint32_t a=0;a<SaveWindow;++a)mismatch(t,a,b.readSave(a),value(a%cap,p));
         ++t.passes;if(cb)cb(quick?"SAVE QUICK":"SAVE",p+1,passes);
@@ -53,9 +55,10 @@ static SaveInfo testSramPasses(Bus& b,MemoryTest& t,Progress cb,bool quick,uint3
 SaveInfo testSram(Bus& b,MemoryTest& t,Progress cb){
     return testSramPasses(b,t,cb,false);
 }
-SaveInfo testSramAdaptive(Bus& b,MemoryTest& t,SaveTrace& trace,Progress cb){
+SaveInfo testSramAdaptive(Bus& b,MemoryTest& t,SaveTrace& trace,Progress cb,WriteStop* stop){
     trace=SaveTrace{};trace.mode="quick";
-    auto result=testSramPasses(b,t,cb,true);
+    auto result=testSramPasses(b,t,cb,true,0,stop);
+    if(stop&&stop->stopped)return result;
     if(result.tested)return result;
     if(!t.bytes){trace.mode="capacity unknown; stop";return result;}
     // Recover only within a confirmed SRAM/FRAM protocol and stable capacity.
@@ -64,12 +67,12 @@ SaveInfo testSramAdaptive(Bus& b,MemoryTest& t,SaveTrace& trace,Progress cb){
     uint32_t cap=t.bytes;
     trace.mode="extended";trace.fullAttempted=true;
     if(cb)cb("SAVE FULL",0,6);
-    result=testSramPasses(b,t,cb,false,cap);
+    result=testSramPasses(b,t,cb,false,cap,stop);
     if(!result.tested)return result;
     if(result.bytes!=cap){t.passed=false;t.reason="SRAM capacity changed; stop";return finish(t,SaveType::Unknown);}
     MemoryTest repeat;
     if(cb)cb("SAVE RECHECK",0,2);
-    auto confirmed=testSramPasses(b,repeat,cb,true,cap);
+    auto confirmed=testSramPasses(b,repeat,cb,true,cap,stop);
     trace.repeatPassed=confirmed.tested&&confirmed.bytes==cap;
     if(!trace.repeatPassed){t=repeat;t.passed=false;t.reason="SRAM quick recheck failed; stop";return finish(t,SaveType::Unknown);}
     trace.mode="extended + recheck";

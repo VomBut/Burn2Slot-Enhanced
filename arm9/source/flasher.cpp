@@ -78,7 +78,7 @@ static bool markerSitesBlank(Bus& b,uint32_t start,uint32_t sector,uint32_t base
     for(uint32_t off=4;off<sector;off*=2)if(!blank(off))return false;
     return true;
 }
-bool testNor(Bus& b,Cart& c,bool full,Progress cb,Metrics* metrics,bool lean){
+bool testNor(Bus& b,Cart& c,bool full,Progress cb,Metrics* metrics,bool lean,WriteStop* stop){
     c.romTest=MemoryTest{};auto& t=c.romTest;t.attempted=true;c.fullRomTest=false;c.programmed=false;c.norMarkerBaseWord=0;c.norFirstPassSkipped=0;c.norDisjointMarkers=false;c.norSecondPassNoErase=0;
     if(!canTestNor(c)){t.reason="unsupported NOR geometry/algorithm";return false;}
     c.capacityUncertain=true;
@@ -101,6 +101,7 @@ bool testNor(Bus& b,Cart& c,bool full,Progress cb,Metrics* metrics,bool lean){
     auto site=[&](uint32_t a,uint32_t off){return a/2+(base^(off/2));};
     for(unsigned p=0;p<2;++p){
         for(uint32_t i=0;i<sectors;++i){
+            if(stopWrite(stop)){n.reset();t.reason="NOR cancelled";return false;}
             uint32_t a=i*sector;
             // Pass two ALWAYS erases and checks every word in each sector.
             // Pass one needs only the exact marker sites to start erased.
@@ -162,7 +163,7 @@ bool testNor(Bus& b,Cart& c,bool full,Progress cb,Metrics* metrics,bool lean){
 // Auto-only one-erase address test. Each marker word is programmed once
 // from FFFF; the two disjoint walking sets use complementary data. This
 // is NOT the manual test which inverts data at the same physical sites.
-bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics){
+bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics,WriteStop* stop){
     c.romTest={};auto& t=c.romTest;t.attempted=true;
     c.fullRomTest=false;c.programmed=false;c.capacityUncertain=true;
     c.norMarkerBaseWord=0;c.norFirstPassSkipped=0;
@@ -190,6 +191,7 @@ bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics){
     // At least one actual erase, with EVERY word checked blank, per logical
     // sector. Never infer blankness from only marker words.
     for(uint32_t i=0;i<sectors;++i){
+        if(stopWrite(stop)){n.reset();t.reason="NOR cancelled";return false;}
         uint32_t pos=i*sector;
         if(!n.erase(pos,sector)){t.firstBad=pos;t.reason="NOR first erase failed";return false;}
         for(auto s:sites(i,0))if(!n.write(pos/2+s.offset,s.value)){
@@ -222,6 +224,7 @@ bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics){
     // One write per proven physical sector. All logical aliases are checked
     // again below for the *same* modulo mapping, both sets, and blank remainder.
     for(uint32_t i=0;i<physical;++i){
+        if(stopWrite(stop)){n.reset();t.reason="NOR cancelled";return false;}
         for(auto s:sites(i+sectors-physical,1))if(!n.write(i*words+s.offset,s.value)){
             t.firstBad=2*(i*words+s.offset);t.reason="NOR second marker failed";n.reset();return false;
         }
@@ -232,6 +235,7 @@ bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics){
     // Catches wrong aliasing, collateral programming and first marker damage.
     std::vector<uint16_t> expected(words,0xffff);
     for(uint32_t i=0;i<sectors;++i){
+        if(stopWrite(stop)){n.reset();t.reason="NOR cancelled";return false;}
         const uint32_t last=i%physical+sectors-physical;
         auto a=sites(last,0),z=sites(last,1);
         for(auto s:a)expected[s.offset]=s.value;
@@ -320,19 +324,25 @@ struct ReadGuard {
         return true;
     }
 };
-bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics){
+bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop){
     if(adaptive)*adaptive=WriteTrace{};
     reason="preflight rejected";if(!fp||!canProgram(c,r)||(buffered&&!canBuffer(c)))return false;
-    RomInfo re=analyzeRom(fp,cb,"CHECK ROM");
+    RomInfo re=analyzeRom(fp,cb,"CHECK ROM",stop);
+    if(stopWrite(stop)){reason="write cancelled";return false;}
     if(!re.ok||re.bytes!=r.bytes||re.crc!=r.crc||!canProgram(c,re)||fseek(fp,0,SEEK_SET))return false;
     Nor n(b,c.probeGroup-1,metrics);
     const uint32_t sector=c.cfi.regions[0].bytes,end=((r.bytes+sector-1)/sector)*sector;
     if(end>c.romLimit)return false;
     std::vector<uint8_t> buf(sector);
+    auto cancelled=[&](){
+        if(!stopWrite(stop))return false;
+        n.reset();reason="write cancelled";return true;
+    };
     if(adaptive){
         buffered=false;
         if(canBuffer(c)){
             if(cb)cb("BUFFER PROBE",0,1);
+            if(cancelled())return false;
             auto probe=probeBuffer(b,n,sector,c.cfi.bufferBytes,*adaptive);
             if(probe==ProbeResult::Stop){reason=adaptive->probe;return false;}
             buffered=probe==ProbeResult::Fast;
@@ -341,6 +351,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
     }
     if(cb)cb("WRITE",0,end);
     for(uint32_t pos=0;pos<end;pos+=sector){
+        if(cancelled())return false;
         uint32_t count=std::min(sector,r.bytes-pos);
         std::fill(buf.begin(),buf.end(),0xff);
         if(fread(buf.data(),1,count,fp)!=count){reason="SD read failed";return false;}
@@ -348,10 +359,12 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
         ReadGuard guard(b,pos,sector,c.romLimit,adaptive&&buffered,c.norMarkerBaseWord);
         // At most 3 attempts. A timeout is not a verified ready state: abort, never retry blindly.
         for(unsigned attempt=0;attempt<3&&!verified;++attempt){
+            if(cancelled())return false;
             if(!n.erase(pos,sector)){reason="erase failed; stop";return false;}
             bool restartWord=false;
             if(buffered){
                 for(uint32_t i=0;i<sector;i+=c.cfi.bufferBytes){
+                    if(i%4096==0&&cancelled())return false;
                     uint32_t size=c.cfi.bufferBytes;
                     while(size&&buf[i+size-1]==255&&buf[i+size-2]==255)size-=2;
                     if(!size)continue;
@@ -366,6 +379,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
                     if(cb&&i%16384==0)cb("WRITE",pos+i,end);
                 }
             }else for(uint32_t i=0;i<sector;i+=2){uint16_t v=uint16_t(buf[i])|uint16_t(buf[i+1])<<8;
+                if(i%4096==0&&cancelled())return false;
                 if(!n.write((pos+i)/2,v)){reason="program timeout; stop";return false;}
                 if(cb&&i%16384==0)cb("WRITE",pos+i,end);}
             n.reset();verified=!restartWord;
@@ -386,6 +400,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
     n.reset();if(fseek(fp,0,SEEK_SET)){reason="verify seek failed";return false;}
     if(cb)cb("VERIFY",0,end);
     for(uint32_t pos=0;pos<end;pos+=sector){
+        if(cancelled())return false;
         uint32_t count=std::min(sector,r.bytes-pos);
         std::fill(buf.begin(),buf.end(),0xff);
         if(fread(buf.data(),1,count,fp)!=count){reason="verify SD failed";return false;}
@@ -394,6 +409,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
         if(cb)cb("VERIFY",pos+sector,end);
     }
     if((crc^0xffffffffu)!=r.crc){reason="source changed during write";return false;}
+    if(cancelled())return false;
     reason=buffered?"verified (buffered)":"verified (word)";return true;
 }
 // Single-operation workflow for manually confirmed plain NOR + SRAM/FRAM hardware.
@@ -410,7 +426,7 @@ static bool oneEraseEligible(const Cart& c){
         c.profileMax==32*MiB&&c.cfi.bytes==16*MiB&&c.cfi.bufferBytes==32&&
         c.cfi.regions[0].count==128&&c.cfi.regions[0].bytes==128*KiB;
 }
-static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progress cb,QuickObserver observer){
+static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progress cb,QuickObserver observer,WriteStop* stop=nullptr){
     auto stage=[&](QuickStage n,QuickState state){if(observer)observer(n,state);};
     c.programmed=false;c.writeTrace={};c.saveTrace={};c.operation="quick: preflight rejected";
     
@@ -418,22 +434,26 @@ static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progres
     stage(QuickStage::File,QuickState::Passed);
     stage(QuickStage::Save,QuickState::Running);
     if(cb)cb("SAVE QUICK",0,2);
-    c.save=testSramAdaptive(b,c.saveTest,c.saveTrace,cb);
+    if(stopWrite(stop))return false;
+    c.save=testSramAdaptive(b,c.saveTest,c.saveTrace,cb,stop);
     if(!c.saveTest.passed||!c.save.tested||c.save.bytes<r.save.bytes){
         c.operation="quick: SAVE failed or too small";return false;
     }
     stage(QuickStage::Save,QuickState::Passed);
     stage(QuickStage::Nor,QuickState::Running);
     if(cb)cb("NOR MARK",0,1);
-    if(!(oneEraseEligible(c)?testNorAuto(b,c,cb,&c.timing):testNor(b,c,false,cb,&c.timing,true))){c.operation=c.romTest.reason;return false;}
+    if(stopWrite(stop))return false;
+    if(!(oneEraseEligible(c)?testNorAuto(b,c,cb,&c.timing,stop):testNor(b,c,false,cb,&c.timing,true,stop))){c.operation=c.romTest.reason;return false;}
+    if(stopWrite(stop)){c.romTest.passed=false;return false;}
     if(!canProgram(c,r)){c.operation="quick: detected ROM/SAVE incompatible";return false;}
     stage(QuickStage::Nor,QuickState::Passed);
     stage(QuickStage::Write,QuickState::Running);
     const char* why=nullptr;
-    if(!programRom(b,c,fp,r,cb,why,false,observer,&c.writeTrace,&c.timing)){c.operation=why;c.romTest.passed=false;return false;}
+    if(!programRom(b,c,fp,r,cb,why,false,observer,&c.writeTrace,&c.timing,stop)){c.operation=why;c.romTest.passed=false;return false;}
     stage(QuickStage::Verify,QuickState::Passed);
     stage(QuickStage::Init,QuickState::Running);
     if(cb)cb("SAVE CLEAR",0,1);
+    if(stopWrite(stop)){c.romTest.passed=false;return false;}
     if(!clearSave(b,c.save)){c.operation="quick: SAVE init failed";return false;}
     if(cb)cb("SAVE CLEAR",1,1);
     stage(QuickStage::Init,QuickState::Passed);
@@ -450,11 +470,12 @@ bool quickProgramSram(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progress cb,Quick
 }
 // UI path: read and classify the actual file once before any active scan.
 // The later programRom() still revalidates source CRC and length.
-bool quickProgramSramFromFile(Bus& b,Cart& c,FILE* fp,RomInfo& result,Progress cb,QuickObserver observer,QuickDetect detect){
+bool quickProgramSramFromFile(Bus& b,Cart& c,FILE* fp,RomInfo& result,Progress cb,QuickObserver observer,QuickDetect detect,WriteStop* stop){
     auto stage=[&](QuickStage n,QuickState state){if(observer)observer(n,state);};
     c.programmed=false;c.operation="invalid ROM or SD read failed";
     stage(QuickStage::ReadSD,QuickState::Running);
-    result=analyzeRom(fp,cb);
+    result=analyzeRom(fp,cb,"READ ROM",stop);
+    if(stopWrite(stop))return false;
     if(!result.ok)return false;
     stage(QuickStage::ReadSD,QuickState::Passed);
     if(!quickFileEligible(result)){
@@ -465,6 +486,6 @@ bool quickProgramSramFromFile(Bus& b,Cart& c,FILE* fp,RomInfo& result,Progress c
     if((detect&&!detect())||!canTestNor(c)){c.operation="quick: unsupported NOR geometry/profile or bus failure";return false;}
     stage(QuickStage::Detect,QuickState::Passed);
     stage(QuickStage::File,QuickState::Running);
-    return quickProgramChecked(b,c,fp,result,cb,observer);
+    return quickProgramChecked(b,c,fp,result,cb,observer,stop);
 }
 }

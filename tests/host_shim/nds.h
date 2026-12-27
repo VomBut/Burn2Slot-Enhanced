@@ -24,3 +24,8 @@ enum {KEY_A=1,KEY_B=2,KEY_START=8,KEY_UP=16,KEY_DOWN=32,KEY_LEFT=64,KEY_RIGHT=12
 #ifndef B2SE_TEST_HOST
 #define iprintf printf
 #endif
+#ifdef B2SE_TEST_HOST
+constexpr int SoundFormat_8Bit=1;
+inline void DC_FlushRange(const void*,unsigned){}
+int soundPlaySample(const void*,int,unsigned,unsigned,unsigned,unsigned,bool,unsigned);
+#endif
