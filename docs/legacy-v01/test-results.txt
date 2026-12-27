@@ -1,0 +1,10 @@
+PASS: 32854 assertions, 44 NOR profiles, 62 raw ID records, 2940 game CRC records
+ASan + UBSan: PASS (leak detection disabled because executor tracing prevents LeakSanitizer).
+Host menu/browser syntax-only checks: PASS with lightweight libnds API shim, both default and experimental write options.
+ARM target: BUILT with official devkitARM r68 GCC 16.1.0, libnds 2.0.2, Calico 1.2.0 and ndstool 2.3.1.
+Experimental target: BUILD PASS (compiled separately, not delivered).
+Diagnostic target: rebuild PASS (343040 bytes; ARM9 and ARM7 offsets/entry ranges valid; DLDI signature at 0x4d58; banner, logo, header and secure area CRCs OK).
+ROM programming menu and programRom symbol excluded from diagnostic target.
+Emulator startup: NOT TESTED (melonDS Qt graphical backend could not start in executor).
+SHA256: 1ca26784a5c8a047ba904d0a4a046dc69362c2c99d6433ced15886e5df004481
+Physical DS / DS Lite: NOT TESTED.

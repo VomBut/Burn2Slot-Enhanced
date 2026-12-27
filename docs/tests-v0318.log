@@ -1,0 +1,8 @@
+PASS: 198119 assertions, 44 NOR profiles, 62 raw ID records, 2940 game CRC records
+PASS: UTF-8 Cyrillic, clear, cursor, wrap, scrolling
+PASS menu: 17 unique actions, bounds, navigation, fault whitelist
+PASS readback: 8 MiB full compare, byte/CRC match, odd size, mismatches, stale source, invalid bounds, short read, no ROM/SAVE writes or eligibility changes
+PASS SD: combined create/recheck and corruption gate, ten boundary sizes, empty file, changed byte, missing first, rates/ETA, new batch, bounded retry, exclusive names, footer
+PASS standalone analysis RU/EN, one screen, CRC, SAVE marker, cancel, missing, short, invalid header, unknown, conflicting, EEPROM and RTC
+PASS production sessions: 8 MiB, 193 simulated erases, single screen RU/EN, review prior batch/CRC/truncation/changed ROM, SD failure stops before commands, no stale test/receipt, mismatch and bad source
+PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, no overwrites

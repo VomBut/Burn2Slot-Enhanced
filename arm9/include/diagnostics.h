@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <stdint.h>
+#include "metrics.h"
+#include <stddef.h>
+#include <stdio.h>
+#include <string>
+#include <vector>
+namespace b2se {
+constexpr uint32_t MiB=1024u*1024, KiB=1024u;
+constexpr uint32_t MaxRom=32*MiB, SaveWindow=64*KiB;
+class Bus {
+public:
+    virtual uint16_t readRom(uint32_t word)=0;
+    virtual void writeRom(uint32_t word,uint16_t value)=0;
+    virtual uint8_t readSave(uint32_t address)=0;
+    virtual void writeSave(uint32_t address,uint8_t value)=0;
+    // Serial EEPROM transport: each array element is one halfword bus transfer.
+    virtual bool eepromWriteBits(const uint16_t*,size_t){return false;}
+    virtual bool eepromReadBits(uint16_t*,size_t){return false;}
+    virtual bool eepromReady(){return false;}
+    virtual uint32_t clockMs(){return 0;}
+    virtual ~Bus()=default;
+};
+enum class SaveType : uint8_t { Unknown, None, Eeprom4K, Eeprom64K, EepromUnknown, Sram, Flash64K, Flash128K, Dacs, Batteryless };
+struct MemoryTest {
+    bool attempted=false, passed=false;
+    uint32_t bytes=0, badBytes=0, badBits=0, firstBad=0xffffffffu, passes=0, mirror=0;
+    uint32_t elapsedMs=0;
+    const char* reason="not tested";
+};
+using Progress = void(*)(const char*,uint32_t,uint32_t);
+struct SaveInfo {
+    SaveType type=SaveType::Unknown;
+    uint32_t bytes=0;
+    bool tested=false;
+    uint16_t rawId=0;
+    const char* source="unknown";
+};
+struct Region {uint32_t count=0, bytes=0;};
+struct Cfi {
+    bool valid=false;
+    uint32_t bytes=0, bufferBytes=0;
+    uint16_t commandSet=0;
+    uint8_t count=0, encoding=0, stride=0;
+    Region regions[8];
+};
+enum class NorDriver : uint8_t { None, AmdDirect, AmdSwap01 };
+struct ExternalProfile {std::string name; uint32_t bytes=0,sectorBytes=0; uint16_t id[4]={};};
+using ExternalProfiles=std::vector<ExternalProfile>;
+bool loadProfiles(FILE* fp,ExternalProfiles& result);
+struct ReadbackResult {
+    bool attempted=false, complete=false, passed=false;
+    uint32_t expectedBytes=0, checkedBytes=0, expectedCrc=0, fileCrc=0, cartCrc=0;
+    uint32_t badBytes=0, firstBad=0xffffffffu;
+    const char* reason="not tested";
+};
+struct WriteTrace {
+    const char* probe="not attempted";
+    const char* mode="not started";
+    const char* fallback="none";
+    uint32_t fallbackSector=0xffffffffu,elapsedMs=0;
+};
+struct SaveTrace {
+    const char* mode="not attempted";
+    uint32_t quickBadBytes=0,quickFirstBad=0xffffffffu;
+    bool fullAttempted=false,repeatPassed=false;
+};
+struct SessionTrace {
+    const char* mode="none";
+    bool readOnly=false,sdAttempted=false,sdPassed=false;
+    unsigned sdCreated=0,sdVerified=0;
+    uint32_t sdMs=0;
+    std::string sdFile,stages,priorName,priorSummary;
+    uint32_t priorBytes=0,priorCrc=0;
+    bool priorValid=false,priorMatched=false;
+    const char* sdStage="not run";
+    int sdError=0;
+};
+struct Cart {
+    bool commanded=false, restored=true, headerOk=false;
+    uint32_t mirrorHint=0, profileMin=0, profileMax=0, romLimit=0;
+    uint16_t maker=0, device=0, extended1=0, extended2=0;
+    bool idValid=false, special=false, capacityUncertain=true;
+    int probeGroup=-1;
+    unsigned matches=0;
+    NorDriver driver=NorDriver::None;
+    bool bufferAllowed=false, externalProfile=false;
+    std::string profiles;
+    std::string probeLog;
+    Cfi cfi;
+    MemoryTest romTest, saveTest;
+    ReadbackResult readback;
+    Metrics timing;
+    SessionTrace session;
+    WriteTrace writeTrace;
+    SaveTrace saveTrace;
+    bool clockOk=false;
+    uint32_t clockSampleMs=0;
+    uint32_t norMarkerBaseWord=0,norFirstPassSkipped=0;
+    bool norDisjointMarkers=false;
+    uint32_t norSecondPassNoErase=0;
+    bool fullRomTest=false;
+    unsigned writeEncoding=0;
+    bool programmed=false;
+    bool uiSingle=true, uiRussian=false;
+    unsigned uiSwitches=0;
+    std::string operation;
+    SaveInfo save;
+    const char* saveHint="not scanned";
+};
+struct RomInfo {
+    bool ok=false, headerOk=false, exactDb=false, rtcHint=false;
+    uint32_t bytes=0, crc=0;
+    SaveInfo save;
+    char title[13]={};
+};
+enum class Fit { Invalid, TooLarge, Unknown, SaveTooSmall, NeedsPatch, Compatible };
+const char* saveName(SaveType t);
+const char* fitName(Fit f);
+uint32_t crc32Update(uint32_t state,const uint8_t* data,size_t n);
+bool validHeader(const uint8_t* p,size_t n);
+uint16_t encode(uint16_t v,unsigned mode);
+uint16_t decode(uint16_t v,unsigned mode);
+Cfi parseCfi(const uint8_t* p,size_t n);
+Cart inspect(Bus& bus,bool commands,const ExternalProfiles* extra=nullptr);
+SaveInfo testSram(Bus& bus,MemoryTest& test,Progress cb=nullptr);
+SaveInfo testSramAdaptive(Bus& bus,MemoryTest& test,SaveTrace& trace,Progress cb=nullptr);
+SaveInfo testFlashSave(Bus& bus,MemoryTest& test,Progress cb=nullptr);
+SaveInfo testSaveAuto(Bus& bus,MemoryTest& test,Progress cb=nullptr);
+SaveInfo testEeprom(Bus& bus,uint32_t bytes,MemoryTest& test,Progress cb=nullptr);
+bool clearEeprom(Bus& bus,uint32_t bytes);
+bool clearSave(Bus& bus,const SaveInfo& save);
+bool saveReport(const char* path,const Cart& cart,const RomInfo* rom,const char** stage=nullptr,int* error=nullptr);
+RomInfo analyzeRom(FILE* fp,Progress cb=nullptr,const char* phase="READ ROM");
+Fit compatibility(const Cart& cart,const RomInfo& rom);
+std::string formatReport(const Cart& cart,const RomInfo* rom);
+bool exportReport(FILE* file,const Cart& cart,const RomInfo* rom);
+unsigned profileCount();
+unsigned signatureCount();
+unsigned gameCount();
+}
