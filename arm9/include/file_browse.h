@@ -24,8 +24,14 @@
 
 #include <string>
 #include <vector>
+#include <stdint.h>
 
-std::string browseForFile (const std::vector<std::string>& extensionList);
+namespace b2se {
+constexpr bool confirmedFile(bool shoulderHeld,bool newPress,bool navigating){
+    return shoulderHeld&&newPress&&!navigating;
+}
+}
+std::string browseForFile (const std::vector<std::string>& extensionList, uint32_t capacity=0, bool tentative=true, bool autoWrite=false);
 
 
 

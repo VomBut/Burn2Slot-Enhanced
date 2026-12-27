@@ -1,0 +1,4 @@
+PASS: 34067 assertions, 44 NOR profiles, 62 raw ID records, 2940 game CRC records
+PASS: UTF-8 Cyrillic, clear, cursor, wrap, scrolling
+PASS menu: 15 unique actions, bounds, navigation, fault whitelist
+PASS readback: 8 MiB full compare, byte/CRC match, odd size, mismatches, stale source, invalid bounds, short read, no ROM/SAVE writes or eligibility changes

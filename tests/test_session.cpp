@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Exercise the production UI session, renderer and storage on a fake cartridge.
+// The file picker and key events are simulated; actual buttons require DS.
+#define B2SE_TEST_HOST
+#include "diagnostics.h"
+#include "text_screen.h"
+#include <algorithm>
+#include <cstring>
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+using namespace b2se;
+#define CHECK(x) assert(x)
+#include "fake_bus.h"
+static FakeBus bus(16*MiB);
+unsigned fakeKey=0;
+#include "../arm9/source/main.cpp"
+namespace fs=std::filesystem;
+static uint16_t mapCells[b2sui::Cols*b2sui::Rows];
+static b2sui::Screen bottom{mapCells};
+static std::string choice;
+static bool ru=true,requireConsent=false;
+static unsigned clears=0,picks=0;
+void printTop(const char*,...){}
+bool singleScreen(){return true;}
+void toggleScreens(){}
+unsigned screenSwitchCount(){return 0;}
+bool russianUi(){return ru;}
+const char* tr(const char* a,const char* b){return ru?a:b;}
+int printBottom(const char* fmt,...){
+    char buf[2048];va_list args;va_start(args,fmt);int n=vsnprintf(buf,sizeof(buf),fmt,args);va_end(args);
+    assert(n>=0&&n<int(sizeof(buf)));if(strstr(buf,"\x1b[2J"))++clears;
+    b2sui::render(bottom,buf);return n;
+}
+std::string browseForFile(const std::vector<std::string>&,uint32_t,bool,bool destructive){
+    assert(destructive==requireConsent);++picks;return choice;
+}
+static std::string row(unsigned y){
+    auto start=mapCells+y*b2sui::Cols;
+    return std::string(start,start+b2sui::Cols);
+}
+static std::string readFile(const std::string& p){
+    std::ifstream f(p,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};
+}
+static void run(SessionMode m,bool write=false){
+    requireConsent=write;clears=0;unsigned before=picks;
+    auto oldROM=bus.romWrites,oldSave=bus.saveWrites;
+    runSession(m);
+    assert(clears==1&&picks==before+1);
+    if(!write)assert(bus.romWrites==oldROM&&bus.saveWrites==oldSave);
+    assert(row(0).find("  ")!=0&&row(18).find("B:")==0);
+}
+int main(int argc,char** argv){
+    char root[]="/tmp/b318-session-XXXXXX";assert(mkdtemp(root));base=root;
+    auto cwd=fs::current_path();
+    clockOk=sdReady=true;clockSampleMs=63;
+    bus.maker=1;bus.device=0x227e;bus.ext1=0x2221;bus.ext2=0x2201;cfiTable(bus.cfi,24);
+    std::vector<uint8_t> data(8*MiB);
+    if(argc==2){
+        auto raw=readFile(argv[1]);assert(raw.size()==data.size());std::copy(raw.begin(),raw.end(),data.begin());
+    }else{
+        for(size_t i=0;i<data.size();++i)data[i]=uint8_t(i*23+(i>>16));
+        header(data);memcpy(data.data()+500,"SRAM_V113",9);
+    }
+    choice=base+"/source.gba";
+    std::ofstream(choice,std::ios::binary).write((const char*)data.data(),data.size());
+    // No write when picker cancelled, clock failed, or bus is not restored.
+    auto chosen=choice;choice.clear();requireConsent=true;
+    runSession(SessionMode::SuiteWrite);choice=chosen;
+    clockOk=false;runSession(SessionMode::SuiteWrite);clockOk=true;
+    fault=true;runSession(SessionMode::SuiteWrite);fault=false;
+    assert(!bus.romWrites&&!bus.saveWrites&&picks==1);
+    // Reserving the final test file prevents a fresh SD batch.
+    std::ofstream(base+"/T3189999.TXT").close();
+    run(SessionMode::SuiteWrite,true);
+    assert(!bus.romWrites&&!bus.saveWrites&&!cart.session.sdPassed&&!cart.commanded);
+    assert(readFile(base+"/"+lastReport).find("SESSION_checks=FAIL")!=std::string::npos);
+    fs::remove(base+"/T3189999.TXT");
+    // Complete integration path, no cold boot or hardware result implied.
+    run(SessionMode::SuiteWrite,true);
+    assert(cart.session.sdPassed&&cart.session.sdVerified==10&&cart.programmed&&cart.readback.passed);
+    assert(cart.timing.erases==193&&cart.norDisjointMarkers&&cart.session.sdCreated==10);
+    assert(!reportError&&quickDash.completed()&&cart.readback.checkedBytes==data.size());
+    if(argc==2)assert(selected.crc==0xa0bb36ab);
+    const auto written=readFile(base+"/"+lastReport);
+    assert(written.find("SESSION_checks=PASS")!=std::string::npos&&written.find("SESSION_WRITE=PASS")!=std::string::npos);
+    assert(written.find("SESSION_REPORT=RUNNING")!=std::string::npos&&written.find("REPORT_END\n")!=std::string::npos);
+    run(SessionMode::Review);
+    assert(cart.session.priorValid&&cart.session.priorMatched&&cart.readback.passed);
+    assert(readFile(base+"/"+lastReport).find("PREVIOUS_ERASE_verified_count=193")!=std::string::npos);
+    // Read-only report after a write must never inherit a PASS for NOR/SAVE.
+    ru=false;run(SessionMode::SuiteRead);
+    assert(cart.readback.passed&&cart.session.sdPassed&&row(0).find("Combined verification")==0);
+    auto body=readFile(base+"/"+lastReport);
+    for(auto expected:{"SESSION_WRITE=SKIP","SESSION_READBACK=PASS","ROM_program_verified=0","SAVE_test_attempted=0","ROM_test_attempted=0","command_probe=0","SESSION_SD_rechecked=10","SESSION_checks=PASS"})
+        assert(body.find(expected)!=std::string::npos);
+    assert(row(2).find("Read SD")==0&&row(3).find("Compare ROM/CRC")==0&&row(4).find("SD report")==0);
+    assert(row(13).find("All stages passed")==0);
+    assert(cart.romTest.passed&&cart.save.tested); // no change to existing eligibility
+    const auto suiteName=lastReport;
+    assert(suiteName=="S3180002.TXT");
+    // Review uses prior suite data even if an unrelated SD batch is newer.
+    Receipt batch;unsigned count=0;assert(sdBatch(base+"/",true,batch,count));
+    auto initialCart=cart;cart=Cart{}; // simulate fresh in-memory state
+    run(SessionMode::Review);
+    assert(cart.session.priorValid&&cart.session.priorMatched&&cart.session.sdVerified==10&&cart.readback.passed);
+    auto reviewed=readFile(base+"/"+lastReport);
+    assert(reviewed.find("PREVIOUS_report="+suiteName)!=std::string::npos);
+    assert(reviewed.find("PREVIOUS_READBACK_checked_bytes=8388608")!=std::string::npos);
+    assert(lastReport.substr(0,4)=="B318");
+    // Contradictions are rejected even when the body CRC was recomputed.
+    for(auto key:{"READBACK_checked_bytes","READBACK_cart_crc","SESSION_SD_created","SESSION_WRITE","READBACK_bad_bytes","ROM_crc","SESSION_checks","SESSION_SD_last","SAVE_test_passes"}){
+        auto changed=body.substr(0,body.rfind("BODY_CRC32="));
+        auto marker=std::string("\n")+key+"=";
+        auto where=changed.find(marker);assert(where!=std::string::npos);where+=marker.size();
+        changed.replace(where,changed.find('\n',where)-where,"99999999999");
+        char end[64];snprintf(end,sizeof end,"BODY_CRC32=%08X\nREPORT_END\n",crc32Update(0xffffffffu,(const uint8_t*)changed.data(),changed.size())^0xffffffffu);
+        std::ofstream(base+"/S3180003.TXT",std::ios::binary)<<changed<<end;
+        run(SessionMode::Review);
+        assert(!cart.session.priorValid&&!cart.session.sdPassed&&!cart.readback.attempted&&cart.session.priorSummary.empty());
+        assert(cart.session.sdError==EINVAL);
+    }
+    fs::remove(base+"/S3180003.TXT");
+    // Wrong selected file may not be treated as the ROM of the last suite.
+    {std::fstream x(choice,std::ios::binary|std::ios::in|std::ios::out);x.seekp(5000);x.put(char(data[5000]^1));}
+    run(SessionMode::Review);
+    assert(!cart.session.priorMatched&&!cart.readback.attempted&&cart.session.priorValid);
+    {std::fstream x(choice,std::ios::binary|std::ios::in|std::ios::out);x.seekp(5000);x.put(char(data[5000]));}
+    // Do not fall back to older passing reports on a CRC error or truncation.
+    {std::fstream x(base+"/"+suiteName,std::ios::binary|std::ios::in|std::ios::out);x.seekp(100);x.put(char(body[100]^1));}
+    run(SessionMode::Review);
+    assert(!cart.session.priorValid&&!cart.session.sdPassed&&!cart.readback.attempted);
+    std::ofstream(base+"/"+suiteName,std::ios::binary).write(body.data(),body.size());
+    std::ofstream(base+"/S3180003.TXT")<<"incomplete";
+    run(SessionMode::Review);assert(!cart.session.priorValid&&cart.session.priorName=="S3180003.TXT");
+    fs::remove(base+"/S3180003.TXT");
+    fs::remove(base+"/T3180012.TXT");
+    run(SessionMode::Review);
+    assert(cart.session.priorValid&&!cart.session.sdPassed&&cart.session.sdVerified==2&&!cart.readback.attempted);
+    cart=initialCart;
+    // Explicit compare reports the exact first byte, no second screen.
+    bus.rom.back()^=1;bus.rom[data.size()/2-1]^=0x100;
+    run(SessionMode::Compare);
+    assert(!cart.readback.passed&&cart.readback.firstBad==data.size()-1&&cart.readback.badBytes==1);
+    assert(row(10).find("First mismatch: 007FFFFF")==0);
+    assert(readFile(base+"/"+lastReport).find("SESSION_checks=FAIL")!=std::string::npos);
+    // Unreadable source still produces a diagnostic with no stale CRC.
+    choice=base+"/absent.gba";run(SessionMode::Compare);
+    assert(!cart.readback.attempted&&!hasRom&&!reportError);
+    assert(readFile(base+"/"+lastReport).find("SESSION_FILE_READ=FAIL")!=std::string::npos);
+    // Standalone analysis keeps one screen and discards stale success on errors.
+    choice=chosen;requireConsent=false;
+    auto oldWrites=bus.romWrites,oldSaves=bus.saveWrites;
+    for(bool language:{true,false}){
+        ru=language;clears=0;
+        assert(pickRom()&&hasRom&&clears==1&&row(7).find("100%")!=std::string::npos);
+        assert(row(11).find("CRC32: ")==0&&row(12).find("SAVE: SRAM/FRAM")==0);
+        assert(row(18).find("A/B:")==0&&lastReport.empty()&&!receipt.bytes);
+        assert(!cart.readback.attempted&&currentReport().find("SESSION_FILE_READ=PASS")!=std::string::npos);
+    }
+    choice.clear();clears=0;assert(!pickRom()&&hasRom&&!clears);
+    choice=base+"/broken.gba";
+    for(int size:{-1,15,256}){
+        if(size>=0)std::ofstream(choice,std::ios::binary)<<std::string(size,'!');
+        clears=0;assert(!pickRom()&&clears==1&&!hasRom&&!selected.crc);
+        assert(row(9).find(size<0?"File open failed":size==15?"Invalid size":"Invalid header")==0);
+        assert(row(11).find("CRC32")==std::string::npos&&currentReport().find("SESSION_FILE_READ=FAIL")!=std::string::npos);
+    }
+    // Valid headers with unresolved, conflicting or RTC markers do not authorize writes.
+    for(std::string marker:{"","EEPROM_V123","SRAM_V113 FLASH_V123","SRAM_V113 SIIRTC_V001"}){
+        std::vector<uint8_t> fixture(1024,0);header(fixture);
+        memcpy(fixture.data()+600,marker.data(),marker.size());
+        std::ofstream(choice,std::ios::binary).write((const char*)fixture.data(),fixture.size());
+        clears=0;assert(pickRom()&&clears==1&&!canProgram(cart,selected));
+        if(marker.find("SIIRTC")!=std::string::npos)assert(row(15).find("RTC: write blocked")==0);
+        else if(marker.find("EEPROM")==0)assert(row(12).find("SAVE: EEPROM size unknown")==0);
+        else assert(row(14).find("SAVE type unknown")==0);
+    }
+    assert(oldWrites==bus.romWrites&&oldSaves==bus.saveWrites);
+    puts("PASS standalone analysis RU/EN, one screen, CRC, SAVE marker, cancel, missing, short, invalid header, unknown, conflicting, EEPROM and RTC");
+    // SD receipt failure must not leave a previous success on screen.
+    sdReady=false;run(SessionMode::Compare);assert(reportError&&!receipt.bytes&&reportMs==0);
+    assert(quickDash.lines[unsigned(QuickStage::Report)].state==QuickState::Failed);
+    fs::current_path(cwd);fs::remove_all(root);
+    puts("PASS production sessions: 8 MiB, 193 simulated erases, single screen RU/EN, review prior batch/CRC/truncation/changed ROM, SD failure stops before commands, no stale test/receipt, mismatch and bad source");
+}

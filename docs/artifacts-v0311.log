@@ -1,0 +1,4 @@
+ARM9 offset 0x4000 bytes 294788
+ARM7 offset 0x4c000 bytes 45940
+PASS NDS header CRC, logo CRC, ARM bounds, DLDI and GBA header checksum/save marker.
+GBA size 8388608 CRC32 0xa0bb36ab

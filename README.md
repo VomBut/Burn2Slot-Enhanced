@@ -1,83 +1,132 @@
-# Burn2Slot
+# v0.3.18 — экспериментальная сборка
 
-**Burn2Slot** is a Nintendo DS homebrew utility that allows you to reflash Game Boy Advance (GBA) bootleg cartridges through Slot-2. This is a convenient solution for rewriting compatible GBA carts directly from a DS or DS Lite, without the need for external hardware or a PC.
+[Анализ ROM и комплексная проверка за один перенос карты](docs/V0318.md).
 
----
+# v0.3.17 — предыдущая экспериментальная сборка
 
-## 📦 Features
+[Повторная сверка, один итоговый файл и порядок проверки](docs/V0317.md).
 
-- Flash `.gba` ROMs onto writable GBA bootleg cartridges
-- Runs from Slot-1 flashcarts (e.g. R4, Acekard)
-- Works on Nintendo DS and DS Lite
-- Fast and easy ROM programming via on-screen menu
+# v0.3.16 — предыдущая экспериментальная сборка
 
----
+[Единый экран и комплексная проверка](docs/V0316.md). Ниже история.
 
-## 🧰 Requirements
+# v0.3.15 — предыдущая подтверждённая сборка
 
-- Nintendo DS or DS Lite  
-- Slot-1 flashcart (e.g. R4, Acekard, etc.)  
-- Writable GBA bootleg cartridge in Slot-2  
-- GBA ROMs (must fit within cart capacity, e.g., 8 MB or 16 MB)
+[Одно стирание на сектор в быстром NOR-тесте](docs/V0315.md). Ниже история.
 
----
+# v0.3.14 — предыдущая подтверждённая сборка
 
-## 🚀 How to Use
+[Таймер, меньше чтений SD и стираний NOR](docs/V0314.md). Ниже история.
 
-1. Place `Burn2Slot.nds` on your Slot-1 flashcart.
-2. Add your desired `.gba` ROM file(s) to the flashcart.
-3. Insert a compatible bootleg GBA cartridge into Slot-2.
-4. Launch `Burn2Slot.nds` from the DS menu.
-5. Follow the on-screen instructions to select and flash the ROM.
+# v0.3.11 — предыдущая сборка
 
-> ⚠️ This process will overwrite the contents of your bootleg GBA cart. Proceed with caution.
+[Проверка microSD и единый экран](docs/V0311.md). Ниже история.
 
----
+# v0.3.8 — актуальная сборка
 
-## 🛠️ Building from Source
+См. [адаптивная автозапись и TXT](docs/V038.md). Ниже исторические версии.
 
-```bash
-git clone https://github.com/vrodin/Burn2Slot.git
-cd Burn2Slot
-make
+# v0.3.5 — актуальная сборка
+
+См. [единый экран автоматического цикла](docs/V035.md). Ниже предыдущие версии.
+
+# v0.3.4 — актуальная сборка
+
+См. [независимая сверка ROM](docs/V034.md). Ниже предыдущие версии.
+
+# v0.3.3 — актуальная сборка
+
+См. [понятное меню и тест](docs/V033.md). Ниже сохранены исторические инструкции v0.2.1/v0.2.
+
+# v0.2.1 hotfix
+
+See docs/HOTFIX-v021.md first. The previous v0.2 instructions below describe the base implementation; screen mode persistence and report names have changed.
+
+# Burn2Slot Enhanced v0.2 — Experimental hardware build
+
+Самостоятельная программа Nintendo DS / DS Lite / Game Boy Macro для диагностики
+и программирования **перезаписываемых** GBA-картриджей. Не предназначена для
+оригинальных картриджей Nintendo, неизвестных мультикарт и Slot-2 DLDI.
+Данные старой игры и SAVE уничтожаются без резервного копирования.
+
+## Быстрый старт
+См. docs/B2SE_v0.2_test_guide.txt. Первая аппаратная проверка должна начинаться с
+интерфейса и нескольких файлов отчётов. Тест ROM и SAVE разрушает существующие данные.
+Используйте только тестовый перезаписываемый картридж.
+
+## Реализовано
+- Русскоязычный монохромный интерфейс, 32×24 символа, верхний экран необязателен.
+  SELECT переключает подсветку/режим; настройка в B2SE_screen.cfg. Все основные функции
+  доступны на нижнем экране даже при включённом верхнем.
+- Пассивный запуск, JEDEC и CFI по явному запросу.
+- NOR: два прохода адресных меток на каждом секторе, проверка после записи всех
+  секторов, точное определение периодического зеркалирования внутри проверенного окна,
+  необязательный шестипроходный полный тест каждого слова. Граница безопасной
+  записи — пересечение CFI, профиля и окна DS. Не утверждает физическую ёмкость
+  за этим пределом. Сканирование чтением сверху может дать дополнительную подсказку.
+- SRAM/FRAM: проверка адресного зеркала, 6 полных проходов (55, AA, младшая часть
+  адреса, её инверсия, старшая часть, её инверсия); проверяется весь 64 KiB
+  видимый SAVE-диапазон. Различить SRAM и FRAM по одинаковому протоколу нельзя.
+- FLASH SAVE: известные стандартные байтовые команды, тест 64/128 KiB, отдельный
+  седьмой проход для адресного бита банка. Atmel с постраничным программированием
+  и неизвестные ID не поддерживаются. Auto только для заведомо SRAM/FRAM либо
+  обычной FLASH-платы. EEPROM 512/8192 Б: ручной выбор размера, экспериментальный
+  DMA-транспорт NDS; 6 проходов. Размер, выбранный вручную, не считается доказательством
+  отсутствия большей памяти. 32 MiB NOR + EEPROM ограничено.
+- Запись NOR: CFI AMD (командный набор 2), одна однородная геометрия, стандартная
+  группа разблокировки 0x555/0x2aa, прямая либо D0/D1 перестановка команд. Ограниченный
+  список профилей. Опциональная буферная запись только для явно совпавших прямых
+  профилей S29GL256, M29W128GH, MSP55LV128_2 и подходящего CFI. По умолчанию — по словам.
+  Проверка сектора, до 3 попыток при устойчивом завершении и несовпадении;
+  при тайм-ауте немедленный отказ. Полное сравнение ROM, CRC источника при
+  повторной проверке, инициализация и проверка SAVE.
+- Экспорт в новый B2SE_XXXX_diag.txt: форматирование в памяти, запись всего
+  текста одним fwrite, fflush, close, повторное открытие и побайтное сравнение.
+  Неудачный новый неполный файл удаляется по возможности. Отчёт содержит
+  REPORT_END. Автоматически после аппаратных тестов/записи, вручную через меню.
+- 44 унаследованных NOR-профиля, 62 сигнатуры, 2940 CRC+size записей игр;
+  дополнительные Intel ID-подсказки Burn2Slot/GBABF только для диагностики.
+  Исходная база FlashGBX уже полностью проинвентаризирована v0.1.
+- Тестовый оригинальный homebrew ROM B2SE_SaveTest.gba записывает счётчик в SRAM.
+  Это не коммерческая игра и не подтверждает работу иных библиотек сохранения.
+
+## Ограничения
+- НЕТ результатов аппаратных испытаний v0.2. ARM-код собран, хост-модель протестирована;
+  тайминги Slot-2, DLDI и подсветка на реальном DS/Macro пока не подтверждены.
+- Активные команды на неизвестной плате не безопасны; диагностика не универсальна.
+  Intel/Sharp, нестандартные банки, многочиповые, батарейно-независимые схемы
+  с SAVE внутри ROM и DACS — не программируются.
+- В спорном случае JEDEC 32 MiB / CFI 16 MiB не пишем за заявленный CFI-предел.
+  Проверка доступного окна не подтверждает размер физического кристалла.
+- Короткий NOR-тест покрывает адресные метки, а не все ячейки. Полный тест делает
+  шесть циклов стирания/записи и может занимать много времени; не выполнять без нужды.
+- Числа badBytes/badBits — события несовпадения по проходам и видимым адресам,
+  не уникальное число дефектных физических ячеек. При тайм-ауте возможна только
+  фиксация первого адреса и причины.
+- EEPROM не автоопределяется; протокол и физическое окно DS ещё подлежат проверке.
+- Автопатч SAVE не реализован; несовместимый тип блокирует запись.
+  RTC проверяется по маркеру, другие устройства по CRC/профилю не подтверждаются.
+  Прямой запуск GBA из DS-приложения не реализован; запуск через системное меню DS.
+- Отдельный режим графического оформления и сенсор не реализованы.
+- Во время длинного шага NOR SELECT обрабатывается в точках прогресса, не мгновенно.
+- Root cause пустого второго файла v0.1 не воспроизведён на реальном DLDI:
+  новая процедура предотвращает ложный успех, но не гарантирует исправность SD.
+
+## Сборка и тесты
+Используется devkitARM r68, libnds 2.0.2, Calico 1.2.0, libfat-nds 2.1.0,
+ndstool 2.3.1, libgba из того же официального контейнера. См. provenance.
+При установленном SDK:
 ```
+export DEVKITPRO=/opt/devkitpro
+export DEVKITARM=$DEVKITPRO/devkitARM
+export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH
+make clean && make -j4
+make -C gba_test -j4
+bash tests/run.sh
+python3 tests/check_artifacts.py Burn2Slot_Enhanced_v0.2.nds gba_test/B2SE_SaveTest.gba
+```
+Старый отдельный ARM7 код сохранён для справки и не используется: сборка использует Calico.
+Исходники, лицензии и источники см. docs/SOURCES.md. Старые документы перемещены в docs/legacy-v01/.
 
----
-
-## 🛠️ Dependencies
-
-- [devkitPro](https://devkitpro.org/)
-- devkitARM
-- libnds
-
-Make sure your environment variables (`DEVKITPRO` and `DEVKITARM`) are correctly set.
-
----
-
-## 🧪 Compatibility
-
-- Bootleg GBA cartridges with NOR flash
-- Recommended sizes: **8 MB**, **16 MB**, possibly **32 MB**
-- Does *not* support EEPROM or SRAM-based flash carts
-
-Not all bootleg cartridges are supported. Compatibility may vary depending on manufacturer and flash chip.
-
----
-
-## 🙌 Credits
-
-Developed by [vrodin](https://github.com/vrodin)
-
-Inspired by other DS/GBA homebrew flasher projects.
-
----
-
-## Research and References
-
-- [Console Technical Info](http://problemkaputt.de/gbatek.htm)
-- [Common Flash Memory Interface](https://en.wikipedia.org/wiki/Common_Flash_Memory_Interface)
-- [Flash Memory Interface](https://www.fujitsu.com/downloads/MICRO/fmal/e-ds/e520904.pdf)
-- [cartreader by sanni](https://github.com/sanni/cartreader)
-- [nds-gbabf by nflsilva](https://github.com/nflsilva/nds-gbabf)
-- [gbabf by Fexean](https://gitlab.com/Fexean/gbabf)
-- [GBxCart-RW by insidegadgets](https://github.com/insidegadgets/GBxCart-RW)
+## v0.3
+See [v0.3 profile format, changes and hardware test plan](docs/V03.md).

@@ -27,20 +27,26 @@
 #include <string.h>
 #include <stdio.h>
 #include <dirent.h>
+#include <sys/stat.h>
+#include <limits.h>
+#include <strings.h>
 
 #include <nds.h>
+#include "util.h"
+#define iprintf printBottom
 
 
 #define SCREEN_COLS 32
-#define ENTRIES_PER_SCREEN 22
+#define ENTRIES_PER_SCREEN 17
 #define ENTRIES_START_ROW 2
-#define ENTRY_PAGE_LENGTH 10
+#define ENTRY_PAGE_LENGTH 8
 
 using namespace std;
 
 struct DirEntry {
 	string name;
 	bool isDirectory;
+    uint32_t bytes;
 } ;
 
 bool nameEndsWith (const string& name, const vector<string> extensionList) {
@@ -52,7 +58,7 @@ bool nameEndsWith (const string& name, const vector<string> extensionList) {
 
 	for (int i = 0; i < (int)extensionList.size(); i++) {
 		const string ext = extensionList.at(i);
-		if ( strcasecmp (name.c_str() + name.size() - ext.size(), ext.c_str()) == 0) return true;
+		if (name.size() >= ext.size() && strcasecmp (name.c_str() + name.size() - ext.size(), ext.c_str()) == 0) return true;
 	}
 	return false;
 }
@@ -76,7 +82,7 @@ void getDirectoryContents (vector<DirEntry>& dirContents, const vector<string> e
 	DIR *pdir = opendir (".");
 
 	if (pdir == NULL) {
-		iprintf ("Unable to open the directory.\n");
+		iprintf (tr("Не удалось открыть папку.\n","Could not open folder.\n"));
 	} else {
 
 		while(true) {
@@ -85,9 +91,10 @@ void getDirectoryContents (vector<DirEntry>& dirContents, const vector<string> e
 			struct dirent* pent = readdir(pdir);
 			if(pent == NULL) break;
 
-			stat(pent->d_name, &st);
+			if (stat(pent->d_name, &st) != 0) continue;
 			dirEntry.name = pent->d_name;
-			dirEntry.isDirectory = (st.st_mode & S_IFDIR) ? true : false;
+			dirEntry.isDirectory = S_ISDIR(st.st_mode);
+            dirEntry.bytes = st.st_size>0 && uint64_t(st.st_size)<=0xffffffffu ? uint32_t(st.st_size) : 0;
 
 			if (dirEntry.name.compare(".") != 0 && (dirEntry.isDirectory || nameEndsWith(dirEntry.name, extensionList))) {
 				dirContents.push_back (dirEntry);
@@ -106,11 +113,11 @@ void getDirectoryContents (vector<DirEntry>& dirContents) {
 	getDirectoryContents (dirContents, extensionList);
 }
 
-void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow) {
+void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow, uint32_t capacity, bool tentative, bool autoWrite) {
 	char path[PATH_MAX];
 
 
-	getcwd(path, PATH_MAX);
+	if(!getcwd(path, PATH_MAX))strcpy(path,"?");
 
 	// Clear the screen
 	iprintf ("\x1b[2J");
@@ -125,10 +132,13 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow) {
 	// Move to 2nd row
 	iprintf ("\x1b[1;0H");
 	// Print line of dashes
-	iprintf ("--------------------------------");
+	if(autoWrite){
+        iprintf(tr("A: папка  B: вверх  START: выход","A: folder  B: up  START: cancel"));
+        iprintf("\x1b[15;0H%s",tr("Тестовый NOR + SRAM/FRAM\nROM и SAVE будут стёрты!\nКопии сделаны, согласен\nL + A на файле: начать","Known test NOR + SRAM/FRAM\nROM and SAVE will be erased!\nBackups made, I agree\nL + A on file: start"));
+    }else iprintf (tr("A: выбрать B: вверх START:назад","A: select B: up START: back"));
 
 	// Print directory listing
-	for (int i = 0; i < ((int)dirContents.size() - startRow) && i < ENTRIES_PER_SCREEN; i++) {
+	for (int i = 0; i < ((int)dirContents.size() - startRow) && i < (autoWrite?13:ENTRIES_PER_SCREEN); i++) {
 		const DirEntry* entry = &dirContents.at(i + startRow);
 		char entryName[SCREEN_COLS + 1];
 
@@ -140,25 +150,28 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow) {
 			entryName[SCREEN_COLS - 3] = '\0';
 			iprintf (" [%s]", entryName);
 		} else {
-			strncpy (entryName, entry->name.c_str(), SCREEN_COLS);
-			entryName[SCREEN_COLS - 1] = '\0';
-			iprintf (" %s", entryName);
+			const char status=(!capacity||tentative)?'?':entry->bytes<=capacity&&entry->bytes>0?'+':'-';
+            const char* unit=entry->bytes>=1048576?"M":"K";
+            unsigned long size=entry->bytes>=1048576?(entry->bytes+1048575ull)/1048576:(entry->bytes+1023ull)/1024;
+            iprintf(" %.20s",entry->name.c_str());
+            iprintf("\x1b[%d;22H%4lu%s %c",i+ENTRIES_START_ROW,size,unit,status);
 		}
 	}
 }
 
-string browseForFile (const vector<string>& extensionList) {
+string browseForFile (const vector<string>& extensionList, uint32_t capacity, bool tentative, bool autoWrite) {
 	int pressed = 0;
-	int screenOffset = 0;
+	const int rows=autoWrite?13:ENTRIES_PER_SCREEN;
+    int screenOffset = 0;
 	int fileOffset = 0;
 	vector<DirEntry> dirContents;
 
 	getDirectoryContents (dirContents, extensionList);
-	showDirectoryContents (dirContents, screenOffset);
+	showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
 
 	while (true) {
 		// Clear old cursors
-		for (int i = ENTRIES_START_ROW; i < ENTRIES_PER_SCREEN + ENTRIES_START_ROW; i++) {
+		for (int i = ENTRIES_START_ROW; i < rows + ENTRIES_START_ROW; i++) {
 			iprintf ("\x1b[%d;0H ", i);
 		}
 		// Show cursor
@@ -171,9 +184,12 @@ string browseForFile (const vector<string>& extensionList) {
 			scanKeys();
 			pressed = keysDownRepeat();
 			swiWaitForVBlank();
-		} while (!pressed);
+		} while (!pressed && pmMainLoop());
+        if(!pmMainLoop())return "";
+        if(keysDown() & KEY_SELECT){toggleScreens();continue;}
 
-		if (pressed & KEY_UP) 		fileOffset -= 1;
+		if (dirContents.empty()) { if (pressed & (KEY_START | KEY_B)) return ""; continue; }
+        if (pressed & KEY_UP) 		fileOffset -= 1;
 		if (pressed & KEY_DOWN) 	fileOffset += 1;
 		if (pressed & KEY_LEFT) 	fileOffset -= ENTRY_PAGE_LENGTH;
 		if (pressed & KEY_RIGHT)	fileOffset += ENTRY_PAGE_LENGTH;
@@ -184,28 +200,35 @@ string browseForFile (const vector<string>& extensionList) {
 		// Scroll screen if needed
 		if (fileOffset < screenOffset) 	{
 			screenOffset = fileOffset;
-			showDirectoryContents (dirContents, screenOffset);
+			showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
 		}
-		if (fileOffset > screenOffset + ENTRIES_PER_SCREEN - 1) {
-			screenOffset = fileOffset - ENTRIES_PER_SCREEN + 1;
-			showDirectoryContents (dirContents, screenOffset);
+		if (fileOffset > screenOffset + rows - 1) {
+			screenOffset = fileOffset - rows + 1;
+			showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
 		}
 
-		if (pressed & KEY_A) {
+		if (pressed & KEY_START) return "";
+        if (dirContents.empty()) { if (pressed & KEY_B) return ""; continue; }
+
+        if (pressed & KEY_A) {
 			DirEntry* entry = &dirContents.at(fileOffset);
 			if (entry->isDirectory) {
-				iprintf("Entering directory\n");
+				iprintf(tr("Открываю папку\n","Opening folder\n"));
 				// Enter selected directory
 				chdir (entry->name.c_str());
 				getDirectoryContents (dirContents, extensionList);
 				screenOffset = 0;
 				fileOffset = 0;
-				showDirectoryContents (dirContents, screenOffset);
+				showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
 			} else {
-				// Clear the screen
-				iprintf ("\x1b[2J");
+				if(autoWrite&&!b2se::confirmedFile(keysHeld()&KEY_L,keysDown()&KEY_A,
+                    pressed&(KEY_UP|KEY_DOWN|KEY_LEFT|KEY_RIGHT|KEY_B)))continue;
+                // Clear the screen
+                iprintf ("\x1b[2J");
 				// Return the chosen file
-				return entry->name;
+				char cwd[PATH_MAX];
+                if(!getcwd(cwd,sizeof(cwd)))return "";
+                std::string p=cwd; if(p.back()!='/')p+='/'; return p+entry->name;
 			}
 		}
 
@@ -215,7 +238,7 @@ string browseForFile (const vector<string>& extensionList) {
 			getDirectoryContents (dirContents, extensionList);
 			screenOffset = 0;
 			fileOffset = 0;
-			showDirectoryContents (dirContents, screenOffset);
+			showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
 		}
 	}
 }
