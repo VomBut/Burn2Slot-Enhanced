@@ -17,8 +17,11 @@ JEDEC 0001:227E:2221:2201; 16 MiB validated accessible NOR; 32 B buffer, 128x128
 ## Candidate v0.3.18
 v0.3.16 unified comparison/suite screens. v0.3.17 fresh isolated read-only evidence / reboot recheck. v0.3.18 ROM analysis on one screen, invalid SD input cannot show misleading success. Host checks claimed 198119 core assertions and auxiliary tests; ARM NDS/DLDI structural checks PASS in previous cloud environment. No new DS validation of v0.3.16–0.3.18. Do not re-report historical PASS as new.
 
-## GitHub migration
-Fork of vrodin/Burn2Slot (GitHub parent verified), preserving MIT attribution and GPL-3.0-or-later Enhanced licensing. Branch `enhanced-v0.3.18` published; commit `2700cad7d8e4763e26f65b3f6e584db7988be8f6`. Imported **all 199 files** from the SHA-256-verified v0.3.18 source ZIP plus the exact 416768-byte NDS in `releases/`: **200/200 Git blob SHA-1 checks matched** against source bytes. Added AGENTS.md and PROJECT_STATE.md. Removed three stale legacy modules in this branch only. Upstream `master` remains untouched until a reviewed PR is merged. The Git source is verifiably identical at the file level to the ZIP; the packed ZIP itself is still retained in ChatGPT Library.
-
-## Next action
-Review and merge the verified Enhanced import PR into fork master when safe. Run host and ARM CI when a toolchain is available; GitHub Actions not enabled yet. A fresh host test run of imported ZIP confirmed core 198119, UI, readback and SD modules; the full session test hit the execution time limit, NOT PASS; ARM SDK not present in the current container. Do not touch live cartridge, automatic scheduled workflows, or paid APIs. No new physical tests while user is away.
+## Host-only checkpoint r1 (2026-12-27)
+Master import PR #1 merged at e36bc9c77134102199368ae294db9a85b1f6fa14. Fresh master tree checked against original v0.3.18 ZIP: 199/199 source blobs plus exact NDS matched.
+- Current source snapshot (v0.3.18 host-tests-r1, 201 files, 476375 B, SHA-256 `1192e8d887eaf1a2be5b649fd80d816f23e922b9ad8affd7c1f5d79b77a8f15e`): [Library ZIP](https://chatgpt.com/library?file_id=libfile_fde3_f-2410fb5231d481918ca813e558ae113f_c6ca065296f08191a50f722514dafeec&account_id=personal).
+- Only tests/run.sh changed and tests/test_picker.cpp + tests/picker_shim/nds.h added. No production source, vendor, license or generated database changes. Firmware remains v0.3.18; existing NDS hash unchanged. 
+- New test links actual file_browse.cpp; 42 RU/EN scripted cases including filtering, navigation, paging, cancel, SELECT, shutdown, fresh L+A, reject repeat and simultaneous navigation. Temporary bypass mutation rejected. 
+- Fresh full host tests/run.sh PASS in 27.117 s: core 198119, text/menu/picker, readback, SD, production sessions with generated 8 MiB fixture and 193 simulated erases, TXT faults. No claim of physical test.
+- Existing v0.3.18 NDS: SHA-256 + Git blob hash, ARM7/ARM9 bounds, header/logo CRC16 and DLDI signature checked fresh. ARM rebuild BLOCKED: devkitARM/libnds SDK not installed. No new binary or version bump. Real DS/microSD/cold/save test BLOCKED until user is home; no new authorization for cartridge writes.
+- Next: when SDK available, rebuild and compare NDS; continue host coverage for session dispatch and report error cases. No automatic workflows changed. GPL-3.0-or-later retained.
