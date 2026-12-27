@@ -16,6 +16,15 @@ using namespace b2se;
 #include "fake_bus.h"
 static FakeBus bus(16*MiB);
 unsigned fakeKey=0;
+static unsigned scriptedKey=0, keyFrames=0;
+static bool keyPending=false;
+unsigned nextFakeKey(){
+    // Bound accidental UI loops so a broken cancel path fails deterministically.
+    assert(++keyFrames<4096);
+    if(keyPending){keyPending=false;return scriptedKey;}
+    return 2; // KEY_B: default exit from result or blocked-message screen
+}
+static void tapMenuKey(unsigned k){scriptedKey=k;keyPending=true;keyFrames=0;}
 #include "../arm9/source/main.cpp"
 namespace fs=std::filesystem;
 static uint16_t mapCells[b2sui::Cols*b2sui::Rows];
@@ -47,8 +56,14 @@ static std::string readFile(const std::string& p){
 static void run(SessionMode m,bool write=false){
     requireConsent=write;clears=0;unsigned before=picks;
     auto oldROM=bus.romWrites,oldSave=bus.saveWrites;
-    runSession(m);
-    assert(clears==1&&picks==before+1);
+    const bool suite=isSuite(m);
+    if(suite){
+        tapMenuKey(m==SessionMode::SuiteRead?KEY_A:m==SessionMode::Review?KEY_Y:KEY_X);
+        suiteMenu();
+        assert(!keyPending&&keyFrames==2);
+    }else runSession(m);
+    assert(clears==(suite?2u:1u)&&picks==before+1);
+    assert(runMode==m);
     if(!write)assert(bus.romWrites==oldROM&&bus.saveWrites==oldSave);
     assert(row(0).find("  ")!=0&&row(18).find("B:")==0);
 }
@@ -66,6 +81,32 @@ int main(int argc,char** argv){
     }
     choice=base+"/source.gba";
     std::ofstream(choice,std::ios::binary).write((const char*)data.data(),data.size());
+    // Every A/B/X/Y combination, both languages and clock/bus fault states.
+    // Priority: B cancels; A/Y read-only win over X; X needs both safety gates.
+    const auto selectedPath=choice;choice.clear();
+    unsigned dispatchCases=0;
+    for(bool language:{false,true})for(bool clock:{false,true})for(bool busFault:{false,true}){
+        ru=language;clockOk=clock;fault=busFault;
+        for(unsigned mask=0;mask<16;++mask){
+            unsigned k=(mask&1?KEY_A:0)|(mask&2?KEY_B:0)|(mask&4?KEY_X:0)|(mask&8?KEY_Y:0);
+            const bool readOnly=!(k&KEY_B)&&(k&(KEY_A|KEY_Y));
+            const bool write=!(k&KEY_B)&&!readOnly&&(k&KEY_X);
+            const bool shouldPick=!busFault&&(readOnly||(write&&clock));
+            requireConsent=write;
+            const auto before=picks, oldRom=bus.romWrites, oldSave=bus.saveWrites;
+            const auto oldFilename=filename;
+            const auto oldMode=runMode;
+            tapMenuKey(k);suiteMenu();
+            assert(!keyPending&&keyFrames==(k==0||(write&&(!clock||busFault))?2u:1u));
+            assert(picks==before+unsigned(shouldPick));
+            assert(bus.romWrites==oldRom&&bus.saveWrites==oldSave);
+            assert(filename==oldFilename&&runMode==oldMode);
+            ++dispatchCases;
+        }
+    }
+    assert(dispatchCases==128);
+    printf("PASS suite menu dispatch: %u RU/EN key masks, clock/fault states, cancelled picker and no writes\n",dispatchCases);
+    picks=0;choice=selectedPath;ru=true;clockOk=true;fault=false;
     // No write when picker cancelled, clock failed, or bus is not restored.
     auto chosen=choice;choice.clear();requireConsent=true;
     runSession(SessionMode::SuiteWrite);choice=chosen;

@@ -4,7 +4,8 @@
 using u32=uint32_t;
 #ifdef B2SE_TEST_HOST
 extern unsigned fakeKey;
-inline void swiWaitForVBlank(){fakeKey=2;}
+unsigned nextFakeKey();
+inline void swiWaitForVBlank(){fakeKey=nextFakeKey();}
 inline unsigned keysDown(){auto k=fakeKey;fakeKey=0;return k;}
 inline uint64_t tickGetCount(){static uint64_t n=0;return ++n;}
 constexpr uint32_t TICK_FREQ=1000;
