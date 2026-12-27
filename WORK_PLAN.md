@@ -69,7 +69,7 @@ git rev-parse HEAD
 d=$(mktemp -d) || exit 1
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include \
   arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_storage_faults.cpp \
-  -Wl,--wrap=read,--wrap=write,--wrap=close,--wrap=fsync -o "$d/faults" && "$d/faults"
+  -Wl,--wrap=read,--wrap=write,--wrap=close,--wrap=fsync,--wrap=open -o "$d/faults" && "$d/faults"
 ```
 
 - Проверь соседство полного TXT, оборванного TXT и старого TMP, совпадение имени между проверкой и созданием, отсутствие следующего номера после S3189999. Не повторяй уже покрытые одиночные ошибки.

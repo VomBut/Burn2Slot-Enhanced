@@ -49,6 +49,73 @@ int __wrap_close(int fd){
     return r;
 }
 }
+#include <fcntl.h>
+#include <cstdarg>
+#include <map>
+static std::string racePath;
+extern "C" int __real_open(const char*,int,...);
+extern "C" int __wrap_open(const char* path,int flags,...){
+    if(!(flags&O_CREAT))return __real_open(path,flags);
+    va_list args;
+    va_start(args,flags);
+    int mode=va_arg(args,int);
+    va_end(args);
+    if(racePath==path){
+        racePath.clear();
+        int fd=__real_open(path,O_WRONLY|O_CREAT|O_EXCL,0600);
+        assert(fd>=0&&__real_write(fd,"other",5)==5&&__real_close(fd)==0);
+    }
+    return __real_open(path,flags,mode);
+}
+static std::string readFile(const std::string& path){
+    std::ifstream f(path,std::ios::binary);
+    assert(f);
+    return {std::istreambuf_iterator<char>(f),{}};
+}
+static unsigned calls;
+static int injected;
+static bool refuse(const char*,const std::string&,const char** stage,int* error){
+    *stage="injected";
+    *error=++calls==1?EEXIST:injected;
+    return false;
+}
+static void pairs(const std::string& dir,const std::string& body){
+    fs::create_directory(dir);
+    std::map<std::string,std::string> old={
+        {"B3200000.TXT",body+"old\nREPORT_END\n"},{"B3200001.TXT","cut"},
+        {"B3200002.TMP",std::string("a\0b",3)},{"R3200003.TXT","old copy"},
+        {"R3200004.TMP","busy"},{"S3209999.TXT",body}};
+    for(auto& [name,value]:old)std::ofstream(dir+name,std::ios::binary)<<value;
+    auto intact=[&](){
+        for(auto& [name,value]:old)assert(readFile(dir+name)==value);
+        size_t count=0;
+        for(auto& entry:fs::directory_iterator(dir)){assert(entry.is_regular_file());++count;}
+        assert(count==old.size());
+    };
+    Receipt r;
+    racePath=dir+"B3200005.TXT";
+    assert(writeNumbered(dir,body,r));
+    assert(r.name=="B3200006.TXT"&&r.attempts==1&&!r.firstError&&!r.error);
+    old["B3200005.TXT"]="other";
+    old["B3200006.TXT"]=old["R3200006.TXT"]=body;
+    intact();
+    racePath=dir+"R3200007.TXT";
+    assert(!writeNumbered(dir,body,r)&&r.error==EEXIST&&r.attempts==1);
+    assert(!strcmp(r.stage,"backup R320"));
+    old["B3200007.TXT"]=body;
+    old["R3200007.TXT"]="other";
+    intact();
+    assert(!writeSuiteReport(dir,body,r)&&!r.attempts&&r.error==EEXIST);
+    assert(!strcmp(r.stage,"no free name"));
+    intact();
+    for(int error:{EIO,ENOSPC,EROFS}){
+        calls=0;injected=error;
+        assert(!writeNumbered(dir,body,r,refuse));
+        assert(r.firstError==error&&r.error==error&&r.attempts==(error==EIO?2:1));
+        assert(calls==1u+r.attempts);
+        intact();
+    }
+}
 int main(){
     char root[]="/tmp/b2s-fault-XXXXXX";assert(mkdtemp(root));
     std::string dir=std::string(root)+"/",body=std::string(3017,'Z')+"\nREPORT_END\n";
@@ -69,8 +136,9 @@ int main(){
     Receipt receipt;
     fault=Fault::Zero;assert(!writeSuiteReport(dir,body,receipt));fault=Fault::None;
     assert(receipt.attempts==2&&receipt.error==EIO&&receipt.firstError==EIO);
-    assert(fs::file_size(dir+"S3190000.TXT")==0&&fs::file_size(dir+"S3190001.TXT")==0);
-    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3190002.TXT");
+    assert(fs::file_size(dir+"S3200000.TXT")==0&&fs::file_size(dir+"S3200001.TXT")==0);
+    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3200002.TXT");
+    pairs(dir+"pairs/",body);
     fs::remove_all(root);
-    puts("PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, no overwrites");
+    puts("PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, paired reservations, late collisions, exhausted numbering, no overwrites");
 }

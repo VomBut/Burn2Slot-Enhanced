@@ -16,5 +16,5 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_sd.cpp -o "$build/test_sd"
 "$build/test_sd"
 sh tests/run_session.sh "$@"
-g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_storage_faults.cpp -Wl,--wrap=read,--wrap=write,--wrap=close,--wrap=fsync -o "$build/faults"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_storage_faults.cpp -Wl,--wrap=read,--wrap=write,--wrap=close,--wrap=fsync,--wrap=open -o "$build/faults"
 "$build/faults"
