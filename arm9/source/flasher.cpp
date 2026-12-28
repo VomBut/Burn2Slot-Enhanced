@@ -65,6 +65,17 @@ static void diff(MemoryTest& t,uint32_t addr,uint16_t e,uint16_t got){
     while(d){++t.badBits;d&=d-1;}
 }
 static uint16_t marker(uint32_t sectorIndex,unsigned pass){return uint16_t((0x5400u|sectorIndex)^(pass?0xffff:0));}
+struct Site {uint32_t offset;uint16_t value;};
+static std::vector<Site> markerSites(uint32_t words,uint32_t index,unsigned pass){
+    const uint32_t high=words-1;
+    std::vector<Site> v;
+    const uint32_t base=pass?high:0;
+    v.push_back({base,marker(index,pass)});
+    v.push_back({base^1u,uint16_t(~marker(index,pass))});
+    for(uint32_t bit=2,j=0;bit<words;bit*=2,++j)
+        v.push_back({base^bit,uint16_t((0x3900u|j)^(pass?0xffffu:0u))});
+    return v;
+}
 static uint16_t fullPattern(uint32_t w,unsigned p){
     // Separate low and high address bits, plus their complements and fixed patterns.
     // Two 16-bit words of address information cover every mapped word in six passes.
@@ -173,16 +184,7 @@ bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics,WriteStop* stop){
     if(limit>MaxRom||limit%sector||limit/sector>1024){t.reason="unsupported marker geometry";return false;}
     const uint32_t sectors=limit/sector,words=sector/2,high=words-1;
     // Both sets are complete walking-address stars; disjoint for >= 4KiB.
-    struct Site {uint32_t offset;uint16_t value;};
-    auto sites=[&](uint32_t index,unsigned pass){
-        std::vector<Site> v;
-        const uint32_t base=pass?high:0;
-        v.push_back({base,marker(index,pass)});
-        v.push_back({base^1u,uint16_t(~marker(index,pass))});
-        for(uint32_t bit=2,j=0;bit<words;bit*=2,++j)
-            v.push_back({base^bit,uint16_t((0x3900u|j)^(pass?0xffffu:0u))});
-        return v;
-    };
+    auto sites=[&](uint32_t index,unsigned pass){return markerSites(words,index,pass);};
     // Check disjointness explicitly, even if accepted geometry is extended.
     for(auto a:sites(0,0))for(auto z:sites(0,1))if(a.offset==z.offset){
         t.reason="NOR test marker sets overlap";return false;
@@ -276,14 +278,30 @@ static bool sectorMatches(Bus& b,uint32_t pos,const std::vector<uint8_t>& buf,ui
     return true;
 }
 enum class ProbeResult { Fast, Slow, Stop };
-static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,WriteTrace& t){
+static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,WriteTrace& t,bool fresh){
     t.probe="probe started";
-    if(!n.erase(0,sector)||!n.write(0,0x36c9)||!n.write(sector/2-1,0xa53c)){
-        t.probe="probe erase/word guard failed";return ProbeResult::Stop;
-    }
     std::vector<uint8_t> before(sector,0xff),pattern(chunk);
-    before[0]=0xc9;before[1]=0x36;before[sector-2]=0x3c;before[sector-1]=0xa5;
-    for(uint32_t pos:{chunk,sector/2,sector-2*chunk}){
+    uint32_t positions[]={chunk,sector/2,sector-2*chunk};
+    if(fresh){
+        // Only after the exact 16 MiB quick test, with no alias inside the
+        // tested window. Rebuild sector zero from the two independent sets.
+        for(unsigned pass=0;pass<2;++pass)for(auto site:markerSites(sector/2,0,pass)){
+            before[site.offset*2]=uint8_t(site.value);
+            before[site.offset*2+1]=uint8_t(site.value>>8);
+        }
+        positions[0]=3*chunk;positions[1]=sector/2+3*chunk;positions[2]=sector-4*chunk;
+        for(auto pos:positions)for(uint32_t i=0;i<chunk;++i)
+            if(before[pos+i]!=0xff){t.probe="probe overlaps marker";return ProbeResult::Stop;}
+        if(!sectorMatches(b,0,before,sector)||!sectorMatches(b,0,before,sector)){
+            t.probe="NOR markers changed before probe";return ProbeResult::Stop;
+        }
+    }else{
+        if(!n.erase(0,sector)||!n.write(0,0x36c9)||!n.write(sector/2-1,0xa53c)){
+            t.probe="probe erase/word guard failed";return ProbeResult::Stop;
+        }
+        before[0]=0xc9;before[1]=0x36;before[sector-2]=0x3c;before[sector-1]=0xa5;
+    }
+    for(uint32_t pos:positions){
         for(uint32_t i=0;i<chunk;++i)pattern[i]=uint8_t(0x5a^(i*37u)^(pos/chunk));
         // The poll word must be non-FFFF, including for an ignored buffer command.
         pattern[chunk-2]=0x69;pattern[chunk-1]=0x96;
@@ -300,13 +318,20 @@ static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,Writ
             // A completed command gave incorrect data. Verify the two known
             // word-programmed guards still read stably before restarting by word.
             for(unsigned pass=0;pass<4;++pass)
-                if(b.readRom(0)!=0x36c9||b.readRom(sector/2-1)!=0xa53c){
+                if(b.readRom(0)!=wordAt(before,0)||b.readRom(sector/2-1)!=wordAt(before,sector-2)){
                     t.probe="probe guard damaged; stop";return ProbeResult::Stop;
                 }
+            if(fresh){
+                // Permit a completed mismatch only inside this command's range.
+                for(uint32_t i=0;i<sector;i+=2)
+                    if((i<pos||i>=pos+chunk)&&b.readRom(i/2)!=wordAt(before,i)){
+                        t.probe="probe changed unrelated data";return ProbeResult::Stop;
+                    }
+            }
             t.probe="buffer contents mismatch";t.fallback="probe mismatch";t.fallbackSector=0;return ProbeResult::Slow;
         }
     }
-    t.probe="three full buffers verified";return ProbeResult::Fast;
+    t.probe=fresh?"three full buffers verified on NOR markers":"three full buffers verified";return ProbeResult::Fast;
 }
 // A separate sector supplies nonuniform read-array evidence. Captured before
 // the current erase and checked after a failed buffer command.
@@ -324,7 +349,7 @@ struct ReadGuard {
         return true;
     }
 };
-bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop){
+static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop,bool fresh){
     if(adaptive)*adaptive=WriteTrace{};
     reason="preflight rejected";if(!fp||!canProgram(c,r)||(buffered&&!canBuffer(c)))return false;
     RomInfo re=analyzeRom(fp,cb,"CHECK ROM",stop);
@@ -343,7 +368,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
         if(canBuffer(c)){
             if(cb)cb("BUFFER PROBE",0,1);
             if(cancelled())return false;
-            auto probe=probeBuffer(b,n,sector,c.cfi.bufferBytes,*adaptive);
+            auto probe=probeBuffer(b,n,sector,c.cfi.bufferBytes,*adaptive,fresh);
             if(probe==ProbeResult::Stop){reason=adaptive->probe;return false;}
             buffered=probe==ProbeResult::Fast;
         }else adaptive->probe="not supported by profile/CFI";
@@ -412,6 +437,9 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
     if(cancelled())return false;
     reason=buffered?"verified (buffered)":"verified (word)";return true;
 }
+bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop){
+    return programRomImpl(b,c,fp,r,cb,reason,buffered,observer,adaptive,metrics,stop,false);
+}
 // Single-operation workflow for manually confirmed plain NOR + SRAM/FRAM hardware.
 // No SAVE protocol guessing or patching; buffer support is probed only after preflight.
 static bool quickFileEligible(const RomInfo& r){
@@ -443,13 +471,15 @@ static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progres
     stage(QuickStage::Nor,QuickState::Running);
     if(cb)cb("NOR MARK",0,1);
     if(stopWrite(stop))return false;
-    if(!(oneEraseEligible(c)?testNorAuto(b,c,cb,&c.timing,stop):testNor(b,c,false,cb,&c.timing,true,stop))){c.operation=c.romTest.reason;return false;}
+    const bool exact=oneEraseEligible(c);
+    if(!(exact?testNorAuto(b,c,cb,&c.timing,stop):testNor(b,c,false,cb,&c.timing,true,stop))){c.operation=c.romTest.reason;return false;}
     if(stopWrite(stop)){c.romTest.passed=false;return false;}
     if(!canProgram(c,r)){c.operation="quick: detected ROM/SAVE incompatible";return false;}
     stage(QuickStage::Nor,QuickState::Passed);
     stage(QuickStage::Write,QuickState::Running);
     const char* why=nullptr;
-    if(!programRom(b,c,fp,r,cb,why,false,observer,&c.writeTrace,&c.timing,stop)){c.operation=why;c.romTest.passed=false;return false;}
+    const bool fresh=exact&&c.romLimit==16*MiB&&c.norDisjointMarkers&&c.norSecondPassNoErase==128;
+    if(!programRomImpl(b,c,fp,r,cb,why,false,observer,&c.writeTrace,&c.timing,stop,fresh)){c.operation=why;c.romTest.passed=false;return false;}
     stage(QuickStage::Verify,QuickState::Passed);
     stage(QuickStage::Init,QuickState::Running);
     if(cb)cb("SAVE CLEAR",0,1);
