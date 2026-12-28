@@ -321,13 +321,11 @@ static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,Writ
                 if(b.readRom(0)!=wordAt(before,0)||b.readRom(sector/2-1)!=wordAt(before,sector-2)){
                     t.probe="probe guard damaged; stop";return ProbeResult::Stop;
                 }
-            if(fresh){
-                // Permit a completed mismatch only inside this command's range.
-                for(uint32_t i=0;i<sector;i+=2)
-                    if((i<pos||i>=pos+chunk)&&b.readRom(i/2)!=wordAt(before,i)){
-                        t.probe="probe changed unrelated data";return ProbeResult::Stop;
-                    }
-            }
+            // Neither probe may erase evidence of a write outside this chunk.
+            for(uint32_t i=0;i<sector;i+=2)
+                if((i<pos||i>=pos+chunk)&&b.readRom(i/2)!=wordAt(before,i)){
+                    t.probe="probe changed unrelated data";return ProbeResult::Stop;
+                }
             t.probe="buffer contents mismatch";t.fallback="probe mismatch";t.fallbackSector=0;return ProbeResult::Slow;
         }
     }

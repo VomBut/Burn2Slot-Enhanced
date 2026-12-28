@@ -251,7 +251,7 @@ int main(){
     // proposed blank buffer between calibration and probe, never on hardware.
     struct ProbeBus:FakeBus{
         bool active=false,damage=false;
-        unsigned firstEraseCount=0;
+        unsigned firstEraseCount=0, collateralAt=0, collateralWord=0;
         ProbeBus():FakeBus(16*MiB){
             cfiTable(cfi,24);maker=1;device=0x227e;ext1=0x2221;ext2=0x2201;
         }
@@ -259,6 +259,7 @@ int main(){
             if(stage==5&&v==0x30&&w==0)++firstEraseCount;
             unsigned old=bufferCount;
             FakeBus::writeRom(w,v);
+            if(active&&bufferCount!=old&&bufferCount==collateralAt)rom[collateralWord]^=1;
             if(active&&damage&&bufferCount!=old)rom[0]^=1;
         }
     };
@@ -271,15 +272,18 @@ int main(){
         }
     };
     auto checkProbe=[&](FakeBus::BufferFault fault,unsigned at,unsigned damageWord,bool damageGuard,
-                        bool ok,unsigned expectedErases,const char* mode){
+                        bool ok,unsigned expectedErases,const char* mode,bool legacy=false,unsigned outside=0){
         ProbeBus device;target=&device;dirty=damageWord;
+        if(legacy)device.ext1=0x2222;
+        if(outside){device.collateralAt=at;device.collateralWord=outside;}
         auto c=inspect(device,true);
         device.bufferFault=fault;device.bufferFaultAt=at;device.damage=damageGuard;
         FILE* source=romFile(data);RomInfo info;
         bool result=quickProgramSramFromFile(device,c,source,info,disturb);
         fclose(source);
+        if(outside)CHECK(!result&&c.operation=="probe changed unrelated data");
         CHECK(device.active&&result==ok&&c.programmed==ok);
-        CHECK(device.firstEraseCount==expectedErases&&device.erasures==127+expectedErases);
+        CHECK(device.firstEraseCount==expectedErases&&device.erasures==(legacy?254:127)+expectedErases);
         CHECK(c.timing.erases==device.erasures&&!strcmp(c.writeTrace.mode,mode));
         if(ok){
             for(size_t i=0;i<data.size();++i)
@@ -298,6 +302,16 @@ int main(){
     checkProbe(FakeBus::NoFault,0,48,false,false,1,"not started");
     checkProbe(FakeBus::PartialBuffer,4,clean,false,false,2,"buffered");
     checkProbe(FakeBus::IgnoreBuffer,4,clean,false,true,3,"buffer then word");
+    // Exercise both sides of all three 32-byte probes on both paths.
+    for(bool legacy:{true,false})for(unsigned at=1;at<=3;++at){
+        const unsigned offset[]={legacy?16u:48u,legacy?32768u:32816u,legacy?65504u:65472u};
+        unsigned base=offset[at-1],erases=legacy?3:1;
+        for(auto outside:{base-1,base+16})
+            checkProbe(FakeBus::WrongBuffer,at,clean,false,false,erases,"not started",legacy,outside);
+        checkProbe(FakeBus::WrongBuffer,at,clean,false,true,erases+1,"word",legacy);
+        checkProbe(FakeBus::IgnoreBuffer,at,clean,false,true,erases+1,"word",legacy);
+        checkProbe(FakeBus::PartialBuffer,at,clean,false,false,erases,"not started",legacy);
+    }
     // Same family but different extended ID must stay on v314's path.
     FakeBus otherId(16*MiB);cfiTable(otherId.cfi,24);otherId.maker=1;otherId.device=0x227e;otherId.ext1=0x2222;otherId.ext2=0x2201;
     Cart oi=inspect(otherId,true);f=romFile(data);observed={};

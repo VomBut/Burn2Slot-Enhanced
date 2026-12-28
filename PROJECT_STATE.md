@@ -1,16 +1,16 @@
-# Burn2Slot Enhanced — checkpoint-034 · 2026-12-28
-Experimental v0.3.25. Active b2s/PERF-03 based on 5ebc5caf7a67f6117b4001190d59bccf9e48ea5a. Verify branch and ZIP before edits. Binary stored in Library.
+# Burn2Slot Enhanced — checkpoint-035 · 2026-12-28
+Experimental v0.3.26. Active b2s/PERF-04 based on 3c8aaa4a875f5645481fd0a43d92f4fcb811dde5. Verify branch and ZIP before edits.
 
 ## Current artifacts
-- [Burn2Slot_Enhanced_v0.3.25.nds](https://chatgpt.com/library?file_id=libfile_fde3_f-4d26813fd9b08191a38829686ff771da_c6ca065296f08191a50f722514dafeec&account_id=personal) · 422912 B · SHA256 c42e2470f6f4811136757135654af06a14285ad3d458e64b5ffaee5b6c3aebc4
-- [Burn2Slot_Enhanced_v0.3.25_source.zip](https://chatgpt.com/library?file_id=libfile_fde3_f-02695d933af08191a978150e80ad4776_c6ca065296f08191a50f722514dafeec&account_id=personal) · 506797 B · SHA256 875dea97679b8b85469308df0150b6c59b669c478acd084894087861478d83e5. 216 files, 16 changed vs 7b8aeeab6daf080f5683f998ae67326af6439804e6035a79bac681e345793194. No vendor, DB, whitelist, automation or license changes.
-- [B2S_SD_Check_325.py](https://chatgpt.com/library?file_id=libfile_fde3_f-fc67271e4b388191b283b9504a67d1f1_c6ca065296f08191a50f722514dafeec&account_id=personal) · SHA256 fd384a02b551ee3c2bd90c31753dd7f45772a77ee2388bf72a43815c481b0cae. 325 only. Keep previous analyzer for 324. CLI tested, GUI unverified.
+- [Burn2Slot_Enhanced_v0.3.26.nds](https://chatgpt.com/library?file_id=libfile_fde3_f-e8ed7b85774c81919c1591e049c9614f_c6ca065296f08191a50f722514dafeec&account_id=personal) · 422912 B · SHA256 f5b31c120d021987dd4d6c0052e02c8e16b78a9736ba068dca7a6dad6e9fe4ce
+- [Burn2Slot_Enhanced_v0.3.26_source.zip](https://chatgpt.com/library?file_id=libfile_fde3_f-23d27de023588191b64cf3453b3adf70_c6ca065296f08191a50f722514dafeec&account_id=personal) · 507511 B · SHA256 146750bf0581b6973d90b19778cfa7b4abfd6e6ffbd23095480cd5755f9b8a31. 216 files, 15 changed vs 875dea97679b8b85469308df0150b6c59b669c478acd084894087861478d83e5. No vendor, DB, whitelist, automation or license changes.
+- [B2S_SD_Check_326.py](https://chatgpt.com/library?file_id=libfile_fde3_f-a1db181add5c8191a5b8db88eb66ff41_c6ca065296f08191a50f722514dafeec&account_id=personal) · SHA256 bf582a346c81e89c612a384a9f84ecbe388710348e6476e2b1a66ec9a269ef80. 326 only. CLI tested, GUI unverified.
 
-## PERF-03
-Batch NOR blank, sector and final verification. ARM9 direct volatile halfword reads, no per-word calls confirmed by objdump. Guard checks, write gates and independent readback retained. Host core, NOR (10 scenarios paired), session (8 MiB, 20971520 reads across 320 spans, 192 simulated erases), release regression, SAVE-01 and SD-03 passed. Two clean ARM builds identical NDS/GBA, header, banner, DLDI checks passed. Tighter read spacing and real elapsed time unverified.
+## PERF-04
+Legacy buffer probe now checks the rest of the sector before word fallback on completed mismatch, like fresh-marker probe. FakeBus v325 legacy accepted collateral change and erased sector zero 4 times. v326 stops at 3. 30 new cases across both probes and three positions. Core 722671 assertions, NOR strategy, release regression incl 8 MiB readback and 42 denied cases, SAVE-01, SD-03 passed. Two identical clean ARM builds, CRC/banner/DLDI passed. No hardware claims.
 
 ## Next
-DS-01 BLOCKED until console available. Read-only A + START, cold restart Y same ROM, note B name, length and CRC, START, power off then one ZIP B325/R325/S325 and ten T325 including empty files. Does not validate PERF-02/03. No physical writes or X without separate consent, known test cart and backups. Last-file damage unresolved. Next host work can compare fault behavior of both probes across command boundaries.
+DS-01 BLOCKED until console available. Read-only A + START, cold restart Y same ROM, record B and S names, lengths and CRC, START, power off then one ZIP B326/R326/S326 and ten T326 including empty files. Does not validate PERF-02/03/04. No physical writes or X without separate consent, known test cart and backups. Last-file damage unresolved. Next host task: test cancellation precisely between failed buffer command and fallback erase.
 
 ## Real hardware baseline
 Last DS v0.3.15 NDS SHA256 eb4a22bcc5bef6f87fd5a137f1e6e31c0534eee62b78db9bf5c4a1f73ec953c1
