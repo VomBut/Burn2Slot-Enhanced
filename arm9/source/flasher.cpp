@@ -278,7 +278,7 @@ static bool sectorMatches(Bus& b,uint32_t pos,const std::vector<uint8_t>& buf,ui
     return true;
 }
 enum class ProbeResult { Fast, Slow, Stop };
-static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,WriteTrace& t,bool fresh){
+static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,WriteTrace& t,bool fresh,WriteStop* stop){
     t.probe="probe started";
     std::vector<uint8_t> before(sector,0xff),pattern(chunk);
     uint32_t positions[]={chunk,sector/2,sector-2*chunk};
@@ -302,6 +302,8 @@ static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,Writ
         before[0]=0xc9;before[1]=0x36;before[sector-2]=0x3c;before[sector-1]=0xa5;
     }
     for(uint32_t pos:positions){
+        // Only poll between verified commands, never inside a NOR transaction.
+        if(stopWrite(stop)){n.reset();t.probe="write cancelled";return ProbeResult::Stop;}
         for(uint32_t i=0;i<chunk;++i)pattern[i]=uint8_t(0x5a^(i*37u)^(pos/chunk));
         // The poll word must be non-FFFF, including for an ignored buffer command.
         pattern[chunk-2]=0x69;pattern[chunk-1]=0x96;
@@ -366,8 +368,9 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
         if(canBuffer(c)){
             if(cb)cb("BUFFER PROBE",0,1);
             if(cancelled())return false;
-            auto probe=probeBuffer(b,n,sector,c.cfi.bufferBytes,*adaptive,fresh);
+            auto probe=probeBuffer(b,n,sector,c.cfi.bufferBytes,*adaptive,fresh,stop);
             if(probe==ProbeResult::Stop){reason=adaptive->probe;return false;}
+            if(cancelled())return false;
             buffered=probe==ProbeResult::Fast;
         }else adaptive->probe="not supported by profile/CFI";
         adaptive->mode=buffered?"buffered":"word";
@@ -409,9 +412,11 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
             verified=b.matchesRom(pos/2,sector/2,buf.data())&&!restartWord;
             if(adaptive&&buffered&&!verified){
                 if(!guard.matches(b)){reason="buffer verify failed; read guard unproven";return false;}
+                if(cancelled())return false;
                 if(!restartWord)adaptive->fallback="buffer sector mismatch";
                 adaptive->fallbackSector=pos;adaptive->mode="buffer then word";buffered=false;
                 if(cb)cb("WORD FALLBACK",pos,end);
+                if(cancelled())return false;
             }
             if(!verified&&cb)cb("RETRY",attempt+1,3);
         }

@@ -82,9 +82,9 @@ static bool refuse(const char*,const std::string&,const char** stage,int* error)
 static void pairs(const std::string& dir,const std::string& body){
     fs::create_directory(dir);
     std::map<std::string,std::string> old={
-        {"B3260000.TXT",body+"old\nREPORT_END\n"},{"B3260001.TXT","cut"},
-        {"B3260002.TMP",std::string("a\0b",3)},{"R3260003.TXT","old copy"},
-        {"R3260004.TMP","busy"},{"S3269999.TXT",body}};
+        {"B3270000.TXT",body+"old\nREPORT_END\n"},{"B3270001.TXT","cut"},
+        {"B3270002.TMP",std::string("a\0b",3)},{"R3270003.TXT","old copy"},
+        {"R3270004.TMP","busy"},{"S3279999.TXT",body}};
     for(auto& [name,value]:old)std::ofstream(dir+name,std::ios::binary)<<value;
     auto intact=[&](){
         for(auto& [name,value]:old)assert(readFile(dir+name)==value);
@@ -93,17 +93,17 @@ static void pairs(const std::string& dir,const std::string& body){
         assert(count==old.size());
     };
     Receipt r;
-    racePath=dir+"B3260005.TXT";
+    racePath=dir+"B3270005.TXT";
     assert(writeNumbered(dir,body,r));
-    assert(r.name=="B3260006.TXT"&&r.attempts==1&&!r.firstError&&!r.error);
-    old["B3260005.TXT"]="other";
-    old["B3260006.TXT"]=old["R3260006.TXT"]=body;
+    assert(r.name=="B3270006.TXT"&&r.attempts==1&&!r.firstError&&!r.error);
+    old["B3270005.TXT"]="other";
+    old["B3270006.TXT"]=old["R3270006.TXT"]=body;
     intact();
-    racePath=dir+"R3260007.TXT";
+    racePath=dir+"R3270007.TXT";
     assert(!writeNumbered(dir,body,r)&&r.error==EEXIST&&r.attempts==1);
-    assert(!strcmp(r.stage,"backup R326"));
-    old["B3260007.TXT"]=body;
-    old["R3260007.TXT"]="other";
+    assert(!strcmp(r.stage,"backup R327"));
+    old["B3270007.TXT"]=body;
+    old["R3270007.TXT"]="other";
     intact();
     assert(!writeSuiteReport(dir,body,r)&&!r.attempts&&r.error==EEXIST);
     assert(!strcmp(r.stage,"no free name"));
@@ -136,8 +136,8 @@ int main(){
     Receipt receipt;
     fault=Fault::Zero;assert(!writeSuiteReport(dir,body,receipt));fault=Fault::None;
     assert(receipt.attempts==2&&receipt.error==EIO&&receipt.firstError==EIO);
-    assert(fs::file_size(dir+"S3260000.TXT")==0&&fs::file_size(dir+"S3260001.TXT")==0);
-    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3260002.TXT");
+    assert(fs::file_size(dir+"S3270000.TXT")==0&&fs::file_size(dir+"S3270001.TXT")==0);
+    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3270002.TXT");
     pairs(dir+"pairs/",body);
     fs::remove_all(root);
     puts("PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, paired reservations, late collisions, exhausted numbering, no overwrites");

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Offline, read-only B2S 0.3.26 report audit. Python 3.9+, standard library."""
+"""Offline, read-only B2S 0.3.27 report audit. Python 3.9+, standard library."""
 import argparse
 import json
 import re
@@ -9,7 +9,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-NAME = re.compile(r"[BRST]326[0-9]{4}\.(?:TXT|TMP)", re.ASCII)
+NAME = re.compile(r"[BRST]327[0-9]{4}\.(?:TXT|TMP)", re.ASCII)
 SIZES = (255,511,512,513,1023,1024,2048,2071,4096,8193)
 METRICS = "AUTO_before_report_ms AUTO_NOR_ms AUTO_WRITE_ms ERASE_verified_count READBACK_checked_bytes READBACK_bad_bytes ROM_test_passes SAVE_test_passes".split()
 LIMIT = 32768
@@ -17,7 +17,7 @@ def crc(b):
     return "%08X" % (zlib.crc32(b) & 0xffffffff)
 
 def sample(i):
-    prefix = ("B2S SD test T326%04d.TXT\n" % i).encode()
+    prefix = ("B2S SD test T327%04d.TXT\n" % i).encode()
     return prefix + bytes(65+(j+i)%26 for j in range(len(prefix),SIZES[i%10]-11)) + b"REPORT_END\n"
 
 def collect(path):
@@ -60,11 +60,11 @@ def collect(path):
                 if not item.is_dir():
                     add(item.filename,item.file_size,lambda: z.open(item))
     if not files:
-        raise ValueError("Не найдены B326, R326, S326 или T326. Выберите папку с TXT версии 0.3.26 или ZIP.")
+        raise ValueError("Не найдены B327, R327, S327 или T327. Выберите папку с TXT версии 0.3.27 или ZIP.")
     return files,faults
 
 def parse(b):
-    if not b.startswith(b"Burn2Slot Enhanced v0.3.26 EXPERIMENTAL\n"):
+    if not b.startswith(b"Burn2Slot Enhanced v0.3.27 EXPERIMENTAL\n"):
         raise ValueError("неверный заголовок")
     tail=re.search(rb"\nBODY_CRC32=([A-F0-9]{8})\nREPORT_END\n\Z",b)
     if not tail or b.count(b"\nBODY_CRC32=")!=1 or b.count(b"\nREPORT_END\n")!=1:
@@ -87,8 +87,8 @@ def audit(path, expected=None):
     files,errors=collect(Path(path))
     if expected:
         expected=expected.upper()
-        if not re.fullmatch(r"B326[0-9]{4}\.TXT",expected):
-            raise ValueError("Укажите имя B326xxxx.TXT с экрана Y.")
+        if not re.fullmatch(r"B327[0-9]{4}\.TXT",expected):
+            raise ValueError("Укажите имя B327xxxx.TXT с экрана Y.")
     reports,notes,details={},[],{}
     def issue(k,msg):
         errors[k]=errors[k]+" / "+msg if k in errors else msg
@@ -147,7 +147,7 @@ def audit(path, expected=None):
                           SESSION_SD_created="0" if review else "10",SESSION_SD_rechecked="10",
                           SESSION_SD_stage="previous batch verified" if review else "verified")
             last=d.get("SESSION_SD_last","")
-            if re.fullmatch(r"T326[0-9]{3}9\.TXT",last):
+            if re.fullmatch(r"T327[0-9]{3}9\.TXT",last):
                 batches.add(num(last)//10)
             else: issue(k,"нет корректной ссылки на десятку T")
             if review:
@@ -163,12 +163,12 @@ def audit(path, expected=None):
         if bad: issue(k,"проверить поля "+", ".join(bad[:4]))
     for batch in sorted(batches):
         for i in range(batch*10,batch*10+10):
-            key="T326%04d.TXT"%i
+            key="T327%04d.TXT"%i
             if key not in files: issue(key,"нет файла T")
     for k,d in reports.items():
         if d["SESSION_mode"]!="review": continue
         ref=d.get("PREVIOUS_report","")
-        if not re.fullmatch(r"S326[0-9]{4}\.TXT",ref) or ref not in reports:
+        if not re.fullmatch(r"S327[0-9]{4}\.TXT",ref) or ref not in reports:
             issue(k,"связанный отчёт S отсутствует или повреждён")
             continue
         s=reports[ref]
@@ -178,7 +178,7 @@ def audit(path, expected=None):
             issue(k,"данные Y не согласуются с "+ref)
     if expected: pairs.add(num(expected))
     for i in sorted(pairs):
-        b,r=("B326%04d.TXT"%i,"R326%04d.TXT"%i)
+        b,r=("B327%04d.TXT"%i,"R327%04d.TXT"%i)
         for k in (b,r):
             if k not in files: issue(k,"файл пары отсутствует")
         if b in reports and r in reports and files[b]!=files[r]:
@@ -187,10 +187,10 @@ def audit(path, expected=None):
         for k,other in ((b,r),(r,b)):
             if k in errors and other in reports and other not in errors:
                 notes.append(other+" — целая копия для "+k+". Сохраните её отдельно.")
-    latest="B326%04d.TXT"%max(pairs) if pairs else ""
+    latest="B327%04d.TXT"%max(pairs) if pairs else ""
     target=expected or latest
-    if not suites: issue("S326","нет отчёта серии A")
-    if not target: issue("B326/R326","нет пары после Y")
+    if not suites: issue("S327","нет отчёта серии A")
+    if not target: issue("B327/R327","нет пары после Y")
     else:
         if expected and expected!=latest: notes.append("Выбран номер с экрана, старший номер отличается.")
         d=reports.get(target) or reports.get("R"+target[1:])
@@ -203,7 +203,7 @@ def audit(path, expected=None):
                 errors=errors,notes=notes,reports=details)
 
 def render(result):
-    lines=["B2S 0.3.26   •   "+("Есть замечания" if result["errors"] else "Проверки файлов пройдены"),
+    lines=["B2S 0.3.27   •   "+("Есть замечания" if result["errors"] else "Проверки файлов пройдены"),
            "Файлов: %d   •   T без ошибок: %d"%(result["files"],result["t_ok"]),
            "Проверяемая пара: "+(result["pair"] or "нет")+"   •   Старшая S: "+(result["suite"] or "нет")]
     for k in [result["pair"],"R"+result["pair"][1:],result["suite"]]:
@@ -221,7 +221,7 @@ def gui():
     from tkinter import filedialog,ttk
     from tkinter.scrolledtext import ScrolledText
     root=tk.Tk()
-    root.title("Burn2Slot Enhanced • Проверка отчётов 0.3.26")
+    root.title("Burn2Slot Enhanced • Проверка отчётов 0.3.27")
     root.geometry("780x525")
     top=ttk.Frame(root,padding=14);top.pack(fill="x")
     ttk.Label(top,text="Имя с экрана Y (необязательно)").pack(side="left")
@@ -237,7 +237,7 @@ def gui():
             except (OSError,ValueError,zipfile.BadZipFile) as e: show("Проверка не выполнена. "+str(e))
     ttk.Button(top,text="Выбрать папку",command=lambda:choose(False)).pack(side="right")
     ttk.Button(top,text="Открыть ZIP",command=lambda:choose(True)).pack(side="right",padx=8)
-    show("Выберите папку с TXT или ZIP с одной папкой отчётов.\n\nЕсли записали имя B326xxxx.TXT с экрана Y, введите его перед выбором.\n\nПрограмма только читает файлы. ROM и SAVE не нужны.")
+    show("Выберите папку с TXT или ZIP с одной папкой отчётов.\n\nЕсли записали имя B327xxxx.TXT с экрана Y, введите его перед выбором.\n\nПрограмма только читает файлы. ROM и SAVE не нужны.")
     root.mainloop()
 
 if __name__=="__main__":

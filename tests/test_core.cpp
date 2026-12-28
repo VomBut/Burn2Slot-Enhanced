@@ -312,6 +312,49 @@ int main(){
         checkProbe(FakeBus::IgnoreBuffer,at,clean,false,true,erases+1,"word",legacy);
         checkProbe(FakeBus::PartialBuffer,at,clean,false,false,erases,"not started",legacy);
     }
+    // B is sampled only after a completed command. Hard errors take priority.
+    static WriteStop cancel;
+    static unsigned afterBuffer, retries, fallbacks;
+    static bool atFallback;
+    auto poll=[](){
+        if(target->bufferCount>=afterBuffer)cancel.requested=true;
+    };
+    auto progress=[](const char* phase,uint32_t,uint32_t){
+        if(!strcmp(phase,"BUFFER PROBE"))target->active=true;
+        if(!strcmp(phase,"WORD FALLBACK")){
+            ++fallbacks;
+            if(atFallback)cancel.requested=true;
+        }
+        if(!strcmp(phase,"RETRY"))++retries;
+    };
+    auto cancelCase=[&](bool legacy,unsigned at,FakeBus::BufferFault fault,bool onFallback){
+        ProbeBus device;target=&device;
+        if(legacy)device.ext1=0x2222;
+        auto c=inspect(device,true);
+        device.bufferFault=fault;device.bufferFaultAt=at;
+        cancel={};cancel.poll=poll;afterBuffer=onFallback?0xffffffffu:at;
+        atFallback=onFallback;retries=fallbacks=0;
+        FILE* source=romFile(data);RomInfo info;
+        bool result=quickProgramSramFromFile(device,c,source,info,progress,nullptr,nullptr,&cancel);
+        fclose(source);
+        CHECK(!result&&!c.programmed&&!c.romTest.passed&&device.active);
+        CHECK(device.firstEraseCount==(legacy?3u:1u)+(at>3));
+        CHECK(device.stage==0&&device.mode==FakeBus::Read);
+        CHECK(!retries&&fallbacks==unsigned(onFallback));
+        if(at<=3||fault!=FakeBus::WrongBuffer)CHECK(device.bufferCount==at);
+        if(fault==FakeBus::PartialBuffer){
+            CHECK(!cancel.stopped&&c.operation.find("state unproven")!=std::string::npos);
+        }else CHECK(cancel.stopped&&c.operation=="write cancelled");
+    };
+    for(bool legacy:{false,true}){
+        for(unsigned at=1;at<=3;++at)
+            for(auto fault:{FakeBus::NoFault,FakeBus::IgnoreBuffer,FakeBus::WrongBuffer,FakeBus::PartialBuffer})
+                cancelCase(legacy,at,fault,false);
+        for(auto fault:{FakeBus::IgnoreBuffer,FakeBus::WrongBuffer})
+            cancelCase(legacy,4,fault,true);
+        cancelCase(legacy,4,FakeBus::IgnoreBuffer,false);
+        cancelCase(legacy,4,FakeBus::PartialBuffer,false);
+    }
     // Same family but different extended ID must stay on v314's path.
     FakeBus otherId(16*MiB);cfiTable(otherId.cfi,24);otherId.maker=1;otherId.device=0x227e;otherId.ext1=0x2222;otherId.ext2=0x2201;
     Cart oi=inspect(otherId,true);f=romFile(data);observed={};
