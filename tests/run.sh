@@ -20,3 +20,4 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.
 "$build/faults"
 sh tests/run_review_chain.sh
 sh tests/run_write_gates.sh
+sh tests/run_nor_strategy.sh

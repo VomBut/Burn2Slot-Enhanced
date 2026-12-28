@@ -113,7 +113,7 @@ static const char* fitRu(Fit f){switch(f){
     case Fit::SaveTooSmall:return tr("Мало SAVE","SAVE too small");case Fit::NeedsPatch:return tr("Нужен патч SAVE","SAVE patch needed");
     case Fit::Compatible:return tr("ROM/SAVE подходят","ROM/SAVE compatible");default:return tr("Не подтверждено","Not confirmed");}}
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.3.22\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.3.22\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.3.23\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.3.23\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -477,9 +477,15 @@ static void quickFinished(){
         iprintf("\x1b[13;0H                                \x1b[13;0H%s",tr("Остановлено кнопкой B","Stopped by B"));
         iprintf("\x1b[14;0H                                \x1b[14;0H%s",tr("ROM/SAVE могут быть неполными","ROM/SAVE may be incomplete"));
     }
+    const bool txtFailed=quickDash.lines[unsigned(QuickStage::Report)].state==QuickState::Failed;
+    if(txtFailed&&!(writesCart(runMode)&&writeStop.stopped)){
+        const char* rom=cart.readback.passed?"OK":cart.readback.complete?tr("СБОЙ","FAIL"):tr("нет итога","incomplete");
+        iprintf("\x1b[13;0H                                \x1b[13;0HROM: %s | TXT: %s",rom,tr("СБОЙ","FAIL"));
+    }
     if(reportError)iprintf("\x1b[16;0HSD: %.18s (%d)",reportStage,reportError);
     else iprintf("\x1b[16;0H%s %lu B %08lX",lastReport.c_str(),(unsigned long)receipt.bytes,(unsigned long)receipt.crc);
-    iprintf(tr("\x1b[17;0HВсего %lu с  TXT %lu мс","\x1b[17;0HTotal %lu s  TXT %lu ms"),
+    if(txtFailed)iprintf("\x1b[17;0H%s",tr("B: Сохранить отчёт (B/R, без S)","B: Save report (B/R, no S)"));
+    else iprintf(tr("\x1b[17;0HВсего %lu с  TXT %lu мс","\x1b[17;0HTotal %lu s  TXT %lu ms"),
         (unsigned long)((cart.timing.runMs+reportMs)/1000),(unsigned long)reportMs);
     iprintf("\x1b[18;0H%s",tr("B: назад X: детали START: выход","B: back  X: details  START: exit"));
 }
@@ -585,7 +591,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.3.22","B2S v0.3.22 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.3.23","B2S v0.3.23 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);
