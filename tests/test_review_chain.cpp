@@ -49,35 +49,35 @@ int main(int argc,char** argv){
         assert(t.sdPassed&&t.sdVerified==10&&t.priorValid&&t.priorCrc==crc);
         assert(!strcmp(t.sdStage,"previous batch verified")&&!t.priorSummary.empty());
     };
-    suite(1,"S3240000.TXT");
-    valid("S3240000.TXT","T3240009.TXT",1);
+    suite(1,"S3250000.TXT");
+    valid("S3250000.TXT","T3250009.TXT",1);
     // A gap in S numbering is legal. Newer unrelated T files must be ignored.
-    std::ofstream(dir+"S3240001.TMP")<<"busy";
-    auto body=suite(2,"S3240002.TXT");
+    std::ofstream(dir+"S3250001.TMP")<<"busy";
+    auto body=suite(2,"S3250002.TXT");
     Receipt r;unsigned count=0;
     assert(sdBatch(dir,true,r,count)&&count==10);
-    auto good=[&](){valid("S3240002.TXT","T3240019.TXT",2);};
+    auto good=[&](){valid("S3250002.TXT","T3250019.TXT",2);};
     good();
     auto broken=[&](int code){
         assert(!reviewSuite(dir,t)&&!t.sdPassed&&t.priorValid&&t.sdVerified==3);
-        assert(t.priorName=="S3240002.TXT"&&t.sdFile=="T3240013.TXT");
+        assert(t.priorName=="S3250002.TXT"&&t.sdFile=="T3250013.TXT");
         assert(!strcmp(t.sdStage,"previous test file")&&t.sdError==code);
     };
-    auto file=dir+"T3240013.TXT";
+    auto file=dir+"T3250013.TXT";
     fs::rename(file,file+".bak");
     broken(ENOENT);
-    fs::copy_file(dir+"T3240003.TXT",file);
+    fs::copy_file(dir+"T3250003.TXT",file);
     broken(EIO);
     fs::remove(file);
     fs::rename(file+".bak",file);
     auto rejected=[&](const std::string& text,const char* stage,int code){
         auto save=[&](const std::string& s){
-            std::ofstream out(dir+"S3240002.TXT",std::ios::binary);
+            std::ofstream out(dir+"S3250002.TXT",std::ios::binary);
             out<<s;out.close();assert(out);
         };
         good();t.priorMatched=true;
         save(text);
-        assert(!reviewSuite(dir,t)&&t.priorName=="S3240002.TXT");
+        assert(!reviewSuite(dir,t)&&t.priorName=="S3250002.TXT");
         assert(!strcmp(t.sdStage,stage)&&t.sdError==code);
         assert(!t.sdPassed&&!t.sdVerified&&!t.priorValid&&!t.priorMatched);
         assert(t.priorSummary.empty()&&t.sdFile.empty()&&!t.priorBytes&&!t.priorCrc);
@@ -90,7 +90,7 @@ int main(int argc,char** argv){
     rejected(change(body,"SESSION_SD_stage","create"),"inconsistent stages",EINVAL);
     rejected(change(body,"READBACK_attempted","0"),"inconsistent stages",EINVAL);
     rejected(change(body,"READBACK_first_bad","00000001"),"inconsistent stages",EINVAL);
-    rejected(change(body,"SESSION_SD_last","T3240018.TXT"),"bad batch ID",EINVAL);
+    rejected(change(body,"SESSION_SD_last","T3250018.TXT"),"bad batch ID",EINVAL);
     rejected(change(body,"ROM_crc","invalid"),"previous incomplete",EINVAL);
     good();
     puts("PASS REV-01: newest S, exact T batch, gaps, swapped T, duplicate, footer, inconsistent stages and cleared summary");

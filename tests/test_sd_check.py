@@ -13,7 +13,7 @@ def sealed(data):
 
 def run(folder):
     src={p.name:p.read_bytes() for p in folder.glob("*.TXT")}
-    b="B3240001.TXT";r="R3240001.TXT";s="S3240002.TXT";t="T3240015.TXT"
+    b="B3250001.TXT";r="R3250001.TXT";s="S3250002.TXT";t="T3250015.TXT"
     assert not audit(folder)["errors"] and len(src)==13
     with TemporaryDirectory() as tmp:
         z=Path(tmp)/"test.zip"
@@ -23,7 +23,7 @@ def run(folder):
                     if v is not None:archive.writestr("reports/"+k,v)
             return audit(z,expected)
         assert not check({})["errors"]
-        earlier={"B3240000.TXT":src[b],"R3240000.TXT":src[r]}
+        earlier={"B3250000.TXT":src[b],"R3250000.TXT":src[r]}
         for data in [None,b"",src[b][:-1],src[b]+b"x",src[b].replace(b"PASS",b"FAIL",1)]:
             result=check({**earlier,b:data})
             assert result["pair"]==b and b in result["errors"] and r not in result["errors"]
@@ -32,12 +32,12 @@ def run(folder):
         assert b in check({**earlier,b:None,r:None},b)["errors"]
         assert s in check({s:b""})["errors"]
         assert t in check({t:None})["errors"]
-        assert t in check({t:src["T3240016.TXT"]})["errors"]
-        assert b in check({b:sealed(src[b].replace(b"PREVIOUS_report=S3240002",b"PREVIOUS_report=S3240000"))})["errors"]
+        assert t in check({t:src["T3250016.TXT"]})["errors"]
+        assert b in check({b:sealed(src[b].replace(b"PREVIOUS_report=S3250002",b"PREVIOUS_report=S3250000"))})["errors"]
         assert s in check({s:sealed(src[s].replace(b"READBACK_passed=1",b"READBACK_passed=0"))})["errors"]
         assert s in check({s:sealed(src[s].replace(b"SESSION_checks=PASS",b"SESSION_checks=PASS\nSESSION_checks=PASS"))})["errors"]
         assert b in check({r:sealed(src[r].replace(b"ui_russian=0",b"ui_russian=1"))})["errors"]
-        assert "B3240002.TMP" in check({"B3240002.TMP":b""})["errors"]
+        assert "B3250002.TMP" in check({"B3250002.TMP":b""})["errors"]
         for extra in [{b.lower():src[b]},{"other/"+b:src[b]}]:
             try: check(extra)
             except ValueError: pass

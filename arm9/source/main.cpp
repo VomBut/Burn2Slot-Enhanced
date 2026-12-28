@@ -34,6 +34,11 @@ class DsBus final:public Bus {
 public:
     uint32_t clockMs()override{return uint32_t(tickGetCount()*1000/TICK_FREQ);}
     uint16_t readRom(uint32_t w)override{return w<MaxRom/2?reinterpret_cast<volatile uint16_t*>(0x08000000)[w]:0xffff;}
+    bool matchesRom(uint32_t start,uint32_t words,const uint8_t* expected)override{
+        // One bounds check per span, still one volatile Slot-2 halfword per word.
+        const volatile uint16_t* slot=reinterpret_cast<const volatile uint16_t*>(0x08000000);
+        return compareRomWords(start,words,expected,[slot](uint32_t w){return slot[w];});
+    }
     void writeRom(uint32_t w,uint16_t v)override{if(w<MaxRom/2){reinterpret_cast<volatile uint16_t*>(0x08000000)[w]=v;for(unsigned i=0;i<15;++i)asm volatile("nop");}}
     // EEPROM transport at the Slot-2 high address; DMA with fixed cart endpoint.
     // Hardware validation pending; selected known EEPROM only.
@@ -113,7 +118,7 @@ static const char* fitRu(Fit f){switch(f){
     case Fit::SaveTooSmall:return tr("Мало SAVE","SAVE too small");case Fit::NeedsPatch:return tr("Нужен патч SAVE","SAVE patch needed");
     case Fit::Compatible:return tr("ROM/SAVE подходят","ROM/SAVE compatible");default:return tr("Не подтверждено","Not confirmed");}}
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.3.24\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.3.24\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.3.25\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.3.25\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -591,7 +596,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.3.24","B2S v0.3.24 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.3.25","B2S v0.3.25 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);

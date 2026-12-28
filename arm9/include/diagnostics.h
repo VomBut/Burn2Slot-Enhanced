@@ -9,9 +9,27 @@
 namespace b2se {
 constexpr uint32_t MiB=1024u*1024, KiB=1024u;
 constexpr uint32_t MaxRom=32*MiB, SaveWindow=64*KiB;
+// Sequential verification only. Polls, read guards and independent readback
+// continue to use single-word transactions. nullptr means erased (FFFF).
+template<class ReadWord>
+inline bool compareRomWords(uint32_t start,uint32_t words,const uint8_t* expected,ReadWord read){
+    if(!words||start>=MaxRom/2||words>MaxRom/2-start)return false;
+    if(!expected){
+        for(uint32_t i=0;i<words;++i)if(read(start+i)!=0xffff)return false;
+    }else{
+        for(uint32_t i=0;i<words;++i){
+            const uint16_t want=uint16_t(expected[2*i])|(uint16_t(expected[2*i+1])<<8);
+            if(read(start+i)!=want)return false;
+        }
+    }
+    return true;
+}
 class Bus {
 public:
     virtual uint16_t readRom(uint32_t word)=0;
+    virtual bool matchesRom(uint32_t start,uint32_t words,const uint8_t* expected){
+        return compareRomWords(start,words,expected,[this](uint32_t w){return readRom(w);});
+    }
     virtual void writeRom(uint32_t word,uint16_t value)=0;
     virtual uint8_t readSave(uint32_t address)=0;
     virtual void writeSave(uint32_t address,uint8_t value)=0;

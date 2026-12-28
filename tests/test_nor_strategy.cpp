@@ -14,7 +14,17 @@ using namespace b2se;
 namespace {
 constexpr uint32_t Sector=128*KiB, Chunk=32;
 struct MeterBus:FakeBus{
-    uint64_t reads=0;
+    uint64_t reads=0,spanReads=0;
+    unsigned spans=0;
+    bool direct=false;
+    bool matchesRom(uint32_t start,uint32_t words,const uint8_t* expected) override{
+        if(!direct)return Bus::matchesRom(start,words,expected);
+        ++spans;
+        const volatile uint16_t* slot=rom.data();
+        return compareRomWords(start,words,expected,[&](uint32_t w){
+            assert(w<rom.size());++spanReads;return slot[w];
+        });
+    }
     unsigned damageAt=0;
     uint32_t damageWord=0;
     MeterBus():FakeBus(16*MiB){
@@ -42,7 +52,29 @@ struct Case{
     uint32_t fallbackSector;
 };
 }
+static void checkSpan(){
+    constexpr uint32_t n=Sector/2,base=MaxRom/2-n;
+    std::vector<uint8_t> bytes(Sector);
+    for(unsigned i=0;i<Sector;++i)bytes[i]=uint8_t(i*37);
+    for(bool blank:{false,true})for(unsigned bad:{0u,1u,15u,16u,2047u,2048u,n-1,n}){
+        unsigned calls=0;
+        auto read=[&](uint32_t w){
+            assert(w==base+calls&&calls<n);
+            const auto i=calls++;
+            uint16_t v=blank?0xffff:uint16_t(bytes[2*i]+256u*bytes[2*i+1]);
+            return uint16_t(i==bad?v^0x8000:v);
+        };
+        assert(compareRomWords(base,n,blank?nullptr:bytes.data(),read)==(bad==n));
+        assert(calls==std::min(n,bad+1));
+    }
+    auto forbidden=[](uint32_t){assert(false);return uint16_t(0);};
+    assert(!compareRomWords(base,n+1,nullptr,forbidden));
+    assert(!compareRomWords(0xffffffffu,1,nullptr,forbidden));
+    assert(!compareRomWords(1,0xffffffffu,nullptr,forbidden));
+    assert(!compareRomWords(0,0,nullptr,forbidden));
+}
 int main(){
+    checkSpan();
     MeterBus calibrated;
     auto cart=inspect(calibrated,true);
     assert(canTestNor(cart)&&canBuffer(cart));
@@ -70,7 +102,10 @@ int main(){
     };
     uint64_t wordCommands=0,bufferCommands=0;
     for(const auto& item:cases){
-        auto bus=calibrated;
+      uint64_t referenceReads=0;
+      unsigned referenceWrites=0;
+      for(bool direct:{false,true}){
+        auto bus=calibrated;bus.direct=direct;
         auto c=cart;c.bufferAllowed=item.allowBuffer;
         assert(canProgram(c,rom));
         bus.bufferFault=item.fault;bus.bufferFaultAt=bus.bufferCount+item.at;
@@ -112,9 +147,21 @@ int main(){
             assert(first>=Sector&&first<2*Sector);
             assert(bus.programs-words==2); // only probe guards, no retry by word
         }
-        printf("%s | %s | %s | %s | erase=%u words=%u buffers=%u writes=%u reads=%llu checked=%u first=%08X\n",
+        if(!direct){
+            referenceReads=usedReads;referenceWrites=usedCommands;
+            continue;
+        }
+        assert(referenceReads==usedReads+bus.spanReads&&referenceWrites==usedCommands);
+        assert(bus.spans>0&&bus.spanReads>bus.spans);
+        if(!strcmp(item.name,"buffer ok")){
+            assert(referenceReads==885812&&bus.spanReads==10*Sector/2&&bus.spans==10);
+            printf("PERF-03: %llu reads unchanged, %llu scalar dispatches + %u spans\n",
+                   (unsigned long long)referenceReads,(unsigned long long)usedReads,bus.spans);
+        }
+        printf("%s | %s | %s | %s | erase=%u words=%u buffers=%u writes=%u scalar_reads=%llu checked=%u first=%08X\n",
                item.name,item.ok?"PASS":"STOP",trace.mode,trace.fallback,item.erases,bus.programs-words,
                bus.bufferCount-buffers,usedCommands,(unsigned long long)usedReads,checked,first);
+    }
     }
     assert(bufferCommands<wordCommands);
     fclose(fp);

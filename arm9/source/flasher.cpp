@@ -40,7 +40,7 @@ public:
         uint32_t start=metrics?b.clockMs():0;
         unlock();cmd(0x555,0x80);unlock();cmd(byte/2,0x30);
         if(!wait(byte/2,0xffff,0x1000000)){reset();return false;}
-        reset();for(uint32_t a=byte;a<byte+size;a+=2)if(b.readRom(a/2)!=0xffff)return false;
+        reset();if(!b.matchesRom(byte/2,size/2,nullptr))return false;
         if(metrics){metrics->eraseMs+=b.clockMs()-start;metrics->eraseBytes+=size;++metrics->erases;}
         return true;
     }
@@ -407,8 +407,8 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
                 if(i%4096==0&&cancelled())return false;
                 if(!n.write((pos+i)/2,v)){reason="program timeout; stop";return false;}
                 if(cb&&i%16384==0)cb("WRITE",pos+i,end);}
-            n.reset();verified=!restartWord;
-            for(uint32_t i=0;i<sector;i+=2)if(b.readRom((pos+i)/2)!=(uint16_t(buf[i])|uint16_t(buf[i+1])<<8)){verified=false;break;}
+            n.reset();
+            verified=b.matchesRom(pos/2,sector/2,buf.data())&&!restartWord;
             if(adaptive&&buffered&&!verified){
                 if(!guard.matches(b)){reason="buffer verify failed; read guard unproven";return false;}
                 if(!restartWord)adaptive->fallback="buffer sector mismatch";
@@ -430,7 +430,7 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
         std::fill(buf.begin(),buf.end(),0xff);
         if(fread(buf.data(),1,count,fp)!=count){reason="verify SD failed";return false;}
         crc=crc32Update(crc,buf.data(),count);
-        for(uint32_t i=0;i<sector;i+=2)if(b.readRom((pos+i)/2)!=(uint16_t(buf[i])|uint16_t(buf[i+1])<<8)){reason="final ROM verify mismatch";return false;}
+        if(!b.matchesRom(pos/2,sector/2,buf.data())){reason="final ROM verify mismatch";return false;}
         if(cb)cb("VERIFY",pos+sector,end);
     }
     if((crc^0xffffffffu)!=r.crc){reason="source changed during write";return false;}
