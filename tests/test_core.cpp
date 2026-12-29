@@ -118,6 +118,17 @@ int main(){
     FakeBus flash64(8*MiB,64*KiB);flash64.flashSave=true;flash64.saveID=0xbfd4;
     CHECK(testFlashSave(flash64,mt).tested&&mt.passes==6);
     for(unsigned size:{512u,8192u}){EepromBus e(size);auto es=testEeprom(e,size,mt);CHECK(es.tested&&es.bytes==size&&mt.passes==6);CHECK(clearSave(e,es));}
+    // Pre-latched B must not start a serial operation. Invalid sizes
+    // remain rejected rather than choosing another address width.
+    for(unsigned size:{512u,8192u}){
+        EepromBus e(size);std::fill(e.ee.begin(),e.ee.end(),0x42);
+        auto before=e.ee;WriteStop stop;stop.requested=true;
+        auto cancelled=clearEepromChecked(e,size,nullptr,&stop);
+        CHECK(cancelled.attempted&&cancelled.cancelled&&!cancelled.failed()&&!cancelled.passed&&
+              cancelled.stopRequested&&stop.stopped&&!cancelled.writtenBytes&&!cancelled.verifiedBytes&&e.ee==before);
+        auto invalid=clearEepromChecked(e,1024,nullptr,nullptr);
+        CHECK(invalid.failed()&&!invalid.passed&&!invalid.cancelled&&!invalid.writtenBytes&&!invalid.verifiedBytes&&e.ee==before);
+    }
     EepromBus ee(8192);ee.alias=true;CHECK(!testEeprom(ee,8192,mt).tested&&mt.badBytes);
     EepromBus et(512);et.waiting=true;CHECK(!testEeprom(et,512,mt).tested&&mt.firstBad==0);
     CHECK(!testEeprom(b,512,mt).tested);
@@ -167,6 +178,39 @@ int main(){
     fclose(f);
     cc.save=testSram(conflict,cc.saveTest);CHECK(canBuffer(cc)&&canProgram(cc,r));
     f=romFile(data);CHECK(programRom(conflict,cc,f,r,nullptr,reason,true)&&conflict.bufferCount>0&&!strcmp(reason,"verified (buffered)"));fclose(f);
+    // Request B inside both programming loops, after a whole command.
+    for(bool fast:{false,true}){
+        static WriteStop stopped;
+        stopped={};
+        auto interrupt=[](const char* phase,uint32_t done,uint32_t){
+            if(!strcmp(phase,"WRITE")&&done>=16384)stopped.requested=true;
+        };
+        FakeBus target;
+        auto bytes=data;std::fill(bytes.begin()+256,bytes.begin()+16380,0x31);
+        std::fill(bytes.begin()+16400,bytes.end(),0x32);
+        FILE* src=romFile(bytes);auto input=analyzeRom(src);
+        CHECK(!programRom(target,cc,src,input,interrupt,reason,fast,nullptr,nullptr,nullptr,&stopped));
+        CHECK(stopped.stopped&&target.erasures==1&&target.stage==0&&target.mode==FakeBus::Read);
+        CHECK(target.rom[15000]==0xffff&&target.saveWrites==0);
+        CHECK(fast?target.bufferCount>0:target.programs>0);
+        fclose(src);
+    }
+    for(bool optimized:{false,true}){
+        FakeBus target;Cart c=inspect(target,true);
+        static WriteStop token;token={};
+        auto cancelNor=[](const char*,uint32_t,uint32_t){token.requested=true;};
+        CHECK(!(optimized?testNorAuto(target,c,cancelNor,nullptr,&token):testNor(target,c,false,cancelNor,nullptr,false,&token)));
+        CHECK(token.stopped&&!c.romTest.passed&&c.capacityUncertain&&target.erasures==1&&target.stage==0);
+    }
+    {
+        FakeBus target;
+        static WriteStop ticket;ticket={};
+        MemoryTest test;SaveTrace trace;
+        auto halt=[](const char*,uint32_t done,uint32_t){if(done==1)ticket.requested=true;};
+        auto result=testSramAdaptive(target,test,trace,halt,&ticket);
+        CHECK(ticket.stopped&&!result.tested&&!test.passed&&test.passes==1&&!trace.fullAttempted);
+        CHECK(!target.erasures&&!target.romWrites);
+    }
     // Auto chooses eligible buffers only after three complete pattern checks;
     // it retries words only with verified array-mode evidence.
     auto autoWrite=[&](FakeBus::BufferFault fault,unsigned at,bool expected,const char* mode){
@@ -207,24 +251,132 @@ int main(){
     CHECK(actual.crc==r.crc&&initialReads==1&&rechecks==1);
     expectQuick(QuickStage::ReadSD,QuickState::Passed);expectQuick(QuickStage::Detect,QuickState::Passed);
     CHECK(ic.romLimit==16*MiB&&!strcmp(ic.writeTrace.mode,"buffered")&&!ic.fullRomTest);
-    CHECK(ic.timing.erases==130&&ic.timing.eraseMs==2600&&ic.timing.eraseBytes==130*128*KiB&&ic.norDisjointMarkers&&ic.norSecondPassNoErase==128);
+    CHECK(ic.timing.erases==129&&ic.timing.eraseMs==2580&&ic.timing.eraseBytes==129*128*KiB&&ic.norDisjointMarkers&&ic.norSecondPassNoErase==128);
     ic.timing.active=true;ic.timing.readMs=1000;ic.timing.stageMs[0]=1000;
     auto report=formatReport(ic,&r);
-    CHECK(report.find("ERASE_verified_count=130")!=std::string::npos&&report.find("AUTO_SD_READ_ms=1000")!=std::string::npos);
+    CHECK(report.find("ERASE_verified_count=129")!=std::string::npos&&report.find("AUTO_SD_READ_ms=1000")!=std::string::npos);
     CHECK(report.find("NOR_disjoint_markers=1")!=std::string::npos&&report.find("NOR_second_pass_no_erase=128")!=std::string::npos);
     CHECK(report.find("WRITE_probe=three full buffers verified")!=std::string::npos&&report.find("SAVE_mode=quick")!=std::string::npos);
     fclose(f);
+    // PERF-02: integrated quick path only. Disturb the fresh markers or a
+    // proposed blank buffer between calibration and probe, never on hardware.
+    struct ProbeBus:FakeBus{
+        bool active=false,damage=false;
+        unsigned firstEraseCount=0, collateralAt=0, collateralWord=0;
+        ProbeBus():FakeBus(16*MiB){
+            cfiTable(cfi,24);maker=1;device=0x227e;ext1=0x2221;ext2=0x2201;
+        }
+        void writeRom(uint32_t w,uint16_t v) override{
+            if(stage==5&&v==0x30&&w==0)++firstEraseCount;
+            unsigned old=bufferCount;
+            FakeBus::writeRom(w,v);
+            if(active&&bufferCount!=old&&bufferCount==collateralAt)rom[collateralWord]^=1;
+            if(active&&damage&&bufferCount!=old)rom[0]^=1;
+        }
+    };
+    static ProbeBus* target;
+    static unsigned dirty;
+    auto disturb=[](const char* phase,uint32_t,uint32_t){
+        if(!strcmp(phase,"BUFFER PROBE")){
+            target->active=true;
+            if(dirty!=0xffffffffu)target->rom[dirty]^=1;
+        }
+    };
+    auto checkProbe=[&](FakeBus::BufferFault fault,unsigned at,unsigned damageWord,bool damageGuard,
+                        bool ok,unsigned expectedErases,const char* mode,bool legacy=false,unsigned outside=0){
+        ProbeBus device;target=&device;dirty=damageWord;
+        if(legacy)device.ext1=0x2222;
+        if(outside){device.collateralAt=at;device.collateralWord=outside;}
+        auto c=inspect(device,true);
+        device.bufferFault=fault;device.bufferFaultAt=at;device.damage=damageGuard;
+        FILE* source=romFile(data);RomInfo info;
+        bool result=quickProgramSramFromFile(device,c,source,info,disturb);
+        fclose(source);
+        if(outside)CHECK(!result&&c.operation=="probe changed unrelated data");
+        CHECK(device.active&&result==ok&&c.programmed==ok);
+        CHECK(device.firstEraseCount==expectedErases&&device.erasures==(legacy?254:127)+expectedErases);
+        CHECK(c.timing.erases==device.erasures&&!strcmp(c.writeTrace.mode,mode));
+        if(ok){
+            for(size_t i=0;i<data.size();++i)
+                CHECK(uint8_t(device.rom[i/2]>>(8*(i%2)))==data[i]);
+        }else{
+            CHECK(!c.romTest.passed&&device.bufferCount==(damageWord==0xffffffffu?at:0));
+        }
+    };
+    constexpr auto clean=0xffffffffu;
+    checkProbe(FakeBus::NoFault,0,clean,false,true,2,"buffered");
+    checkProbe(FakeBus::IgnoreBuffer,2,clean,false,true,2,"word");
+    checkProbe(FakeBus::WrongBuffer,3,clean,false,true,2,"word");
+    checkProbe(FakeBus::PartialBuffer,1,clean,false,false,1,"not started");
+    checkProbe(FakeBus::WrongBuffer,1,clean,true,false,1,"not started");
+    checkProbe(FakeBus::NoFault,0,0,false,false,1,"not started");
+    checkProbe(FakeBus::NoFault,0,48,false,false,1,"not started");
+    checkProbe(FakeBus::PartialBuffer,4,clean,false,false,2,"buffered");
+    checkProbe(FakeBus::IgnoreBuffer,4,clean,false,true,3,"buffer then word");
+    // Exercise both sides of all three 32-byte probes on both paths.
+    for(bool legacy:{true,false})for(unsigned at=1;at<=3;++at){
+        const unsigned offset[]={legacy?16u:48u,legacy?32768u:32816u,legacy?65504u:65472u};
+        unsigned base=offset[at-1],erases=legacy?3:1;
+        for(auto outside:{base-1,base+16})
+            checkProbe(FakeBus::WrongBuffer,at,clean,false,false,erases,"not started",legacy,outside);
+        checkProbe(FakeBus::WrongBuffer,at,clean,false,true,erases+1,"word",legacy);
+        checkProbe(FakeBus::IgnoreBuffer,at,clean,false,true,erases+1,"word",legacy);
+        checkProbe(FakeBus::PartialBuffer,at,clean,false,false,erases,"not started",legacy);
+    }
+    // B is sampled only after a completed command. Hard errors take priority.
+    static WriteStop cancel;
+    static unsigned afterBuffer, retries, fallbacks;
+    static bool atFallback;
+    auto poll=[](){
+        if(target->bufferCount>=afterBuffer)cancel.requested=true;
+    };
+    auto progress=[](const char* phase,uint32_t,uint32_t){
+        if(!strcmp(phase,"BUFFER PROBE"))target->active=true;
+        if(!strcmp(phase,"WORD FALLBACK")){
+            ++fallbacks;
+            if(atFallback)cancel.requested=true;
+        }
+        if(!strcmp(phase,"RETRY"))++retries;
+    };
+    auto cancelCase=[&](bool legacy,unsigned at,FakeBus::BufferFault fault,bool onFallback){
+        ProbeBus device;target=&device;
+        if(legacy)device.ext1=0x2222;
+        auto c=inspect(device,true);
+        device.bufferFault=fault;device.bufferFaultAt=at;
+        cancel={};cancel.poll=poll;afterBuffer=onFallback?0xffffffffu:at;
+        atFallback=onFallback;retries=fallbacks=0;
+        FILE* source=romFile(data);RomInfo info;
+        bool result=quickProgramSramFromFile(device,c,source,info,progress,nullptr,nullptr,&cancel);
+        fclose(source);
+        CHECK(!result&&!c.programmed&&!c.romTest.passed&&device.active);
+        CHECK(device.firstEraseCount==(legacy?3u:1u)+(at>3));
+        CHECK(device.stage==0&&device.mode==FakeBus::Read);
+        CHECK(!retries&&fallbacks==unsigned(onFallback));
+        if(at<=3||fault!=FakeBus::WrongBuffer)CHECK(device.bufferCount==at);
+        if(fault==FakeBus::PartialBuffer){
+            CHECK(!cancel.stopped&&c.operation.find("state unproven")!=std::string::npos);
+        }else CHECK(cancel.stopped&&c.operation=="write cancelled");
+    };
+    for(bool legacy:{false,true}){
+        for(unsigned at=1;at<=3;++at)
+            for(auto fault:{FakeBus::NoFault,FakeBus::IgnoreBuffer,FakeBus::WrongBuffer,FakeBus::PartialBuffer})
+                cancelCase(legacy,at,fault,false);
+        for(auto fault:{FakeBus::IgnoreBuffer,FakeBus::WrongBuffer})
+            cancelCase(legacy,4,fault,true);
+        cancelCase(legacy,4,FakeBus::IgnoreBuffer,false);
+        cancelCase(legacy,4,FakeBus::PartialBuffer,false);
+    }
     // Same family but different extended ID must stay on v314's path.
     FakeBus otherId(16*MiB);cfiTable(otherId.cfi,24);otherId.maker=1;otherId.device=0x227e;otherId.ext1=0x2222;otherId.ext2=0x2201;
     Cart oi=inspect(otherId,true);f=romFile(data);observed={};
     CHECK(quickProgramSramFromFile(otherId,oi,f,actual,nullptr,observeQuick)&&oi.programmed&&!oi.norDisjointMarkers&&oi.timing.erases==258);
     fclose(f);
     // The real 8 MiB/16 MiB geometry, with nonuniform prior data. Exact
-    // synthetic integrated count: 128 diagnostic + 1 probe + 64 program.
+    // synthetic integrated count: 128 diagnostic + 64 program (probe reuses fresh markers).
     FakeBus oneErase(16*MiB);cfiTable(oneErase.cfi,24);oneErase.maker=1;oneErase.device=0x227e;oneErase.ext1=0x2221;oneErase.ext2=0x2201;
     Cart oe=inspect(oneErase,true);f=romFile(large);observed={};
     CHECK(quickProgramSramFromFile(oneErase,oe,f,actual,nullptr,observeQuick)&&oe.programmed&&oe.romTest.passes==2&&oe.saveTest.passed);
-    CHECK(oe.timing.erases==193&&oe.norSecondPassNoErase==128&&oe.norMarkerBaseWord==65535&&oe.romLimit==16*MiB);
+    CHECK(oe.timing.erases==192&&oe.norSecondPassNoErase==128&&oe.norMarkerBaseWord==65535&&oe.romLimit==16*MiB);
     CHECK(!strcmp(oe.writeTrace.mode,"buffered")&&!strcmp(oe.writeTrace.fallback,"none"));
     bool exact=true;for(uint32_t i=0;i<large.size();i+=2)
         if(oneErase.readRom(i/2)!=(uint16_t(large[i])|uint16_t(large[i+1])<<8)){exact=false;break;}

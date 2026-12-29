@@ -29,6 +29,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <cerrno>
 #include <strings.h>
 
 #include <nds.h>
@@ -134,7 +135,7 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow, u
 	// Print line of dashes
 	if(autoWrite){
         iprintf(tr("A: папка  B: вверх  START: выход","A: folder  B: up  START: cancel"));
-        iprintf("\x1b[15;0H%s",tr("Тестовый NOR + SRAM/FRAM\nROM и SAVE будут стёрты!\nКопии сделаны, согласен\nL + A на файле: начать","Known test NOR + SRAM/FRAM\nROM and SAVE will be erased!\nBackups made, I agree\nL + A on file: start"));
+        iprintf("\x1b[15;0H%s",tr("Тестовый NOR, SRAM если нужен\nROM и SAVE могут быть стёрты!\nКопии сделаны, согласен\nL + A на файле: начать","Test NOR, SRAM if required\nROM/SAVE may be erased!\nBackups made, I agree\nL + A on file: start"));
     }else iprintf (tr("A: выбрать B: вверх START:назад","A: select B: up START: back"));
 
 	// Print directory listing
@@ -157,6 +158,23 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow, u
             iprintf("\x1b[%d;22H%4lu%s %c",i+ENTRIES_START_ROW,size,unit,status);
 		}
 	}
+}
+
+// A failed directory change invalidates the current selection. Do not
+// reuse a listing of the old directory or accept a subsequent L+A.
+static string cancelDirectoryError(int error) {
+    iprintf(tr("\x1b[2JОшибка смены папки.\nSD errno: %d\nВыбор отменён.\n\nB/START: назад\nSELECT: экран",
+               "\x1b[2JFolder change failed.\nSD errno: %d\nSelection cancelled.\n\nB/START: back\nSELECT: screen"),error);
+    // Wait for a fresh exit key, not a repeat of the key that failed.
+    while(pmMainLoop()){
+        swiWaitForVBlank();
+        scanKeys();
+        if(!pmMainLoop())break;
+        const unsigned k=keysDown();
+        if(k&(KEY_B|KEY_START))break;
+        if(k&KEY_SELECT)toggleScreens();
+    }
+    return "";
 }
 
 string browseForFile (const vector<string>& extensionList, uint32_t capacity, bool tentative, bool autoWrite) {
@@ -215,7 +233,7 @@ string browseForFile (const vector<string>& extensionList, uint32_t capacity, bo
 			if (entry->isDirectory) {
 				iprintf(tr("Открываю папку\n","Opening folder\n"));
 				// Enter selected directory
-				chdir (entry->name.c_str());
+				if(chdir(entry->name.c_str())!=0)return cancelDirectoryError(errno);
 				getDirectoryContents (dirContents, extensionList);
 				screenOffset = 0;
 				fileOffset = 0;
@@ -234,7 +252,7 @@ string browseForFile (const vector<string>& extensionList, uint32_t capacity, bo
 
 		if (pressed & KEY_B) {
 			// Go up a directory
-			chdir ("..");
+			if(chdir("..")!=0)return cancelDirectoryError(errno);
 			getDirectoryContents (dirContents, extensionList);
 			screenOffset = 0;
 			fileOffset = 0;
