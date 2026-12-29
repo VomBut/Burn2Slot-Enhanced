@@ -128,6 +128,101 @@ def run(folder):
         assert not comparison(extracted)["comparable"]
         print("PASS QA-19: latest unavailable TMP, incomplete capture, missing TXT, hash, duplicate, unlisted, path, status/schema, extracted/oversized and legacy controls")
 
+        # QA-23: single-file snapshots do not prove that the directory
+        # membership and metadata stayed unchanged over the whole capture.
+        newest = "B3539999.TMP"
+        for action in ("new", "delete", "change", "replace", "rename", "stat", "enumerate", "folder_swap", "cap_new", "unrelated", "stable"):
+            changing = root / ("qa23_" + action)
+            changing.mkdir()
+            for k, v in src.items():
+                (changing / k).write_bytes(v)
+            target = root / ("qa23_" + action + ".zip")
+            first = sorted(src, key=lambda k:(k.upper(),k))[0]
+            state={"reads":0,"ready":False}
+            real_lstat=Path.lstat
+            real_iterdir=Path.iterdir
+
+            def mutate(path, limit):
+                data = real_snapshot(path, limit)
+                state["reads"] += 1
+                if state["reads"] == 1:
+                    assert path.name == first
+                    # Mutate only after snapshot has verified these bytes.
+                    if action in ("new","cap_new"):
+                        (changing / newest).write_bytes(b"new reservation")
+                    elif action == "delete":
+                        path.unlink()
+                    elif action == "change":
+                        path.write_bytes(data+b"changed")
+                    elif action == "replace":
+                        # Same length and bytes, distinct inode.
+                        replacement=changing/"replacement.tmp"
+                        replacement.write_bytes(data)
+                        replacement.replace(path)
+                    elif action == "rename":
+                        path.rename(changing / newest)
+                    elif action == "unrelated":
+                        (changing/"unrelated.sav").write_bytes(b"not a report")
+                if state["reads"] == len(src):
+                    state["ready"]=True
+                    if action=="folder_swap":
+                        changed_folder=root/"qa23_old_folder"
+                        changing.rename(changed_folder)
+                        changing.mkdir()
+                        for k,v in src.items():(changing/k).write_bytes(v)
+                return data
+
+            def late_stat(path,*args,**kwargs):
+                if action=="stat" and state["ready"] and path==changing/first:
+                    raise OSError("injected final stat failure")
+                return real_lstat(path,*args,**kwargs)
+
+            def late_listing(path):
+                if action=="enumerate" and state["ready"] and path==changing:
+                    raise OSError("injected final directory failure")
+                return real_iterdir(path)
+
+            with patch.object(collector,"snapshot",mutate), patch.object(Path,"lstat",late_stat), patch.object(Path,"iterdir",late_listing):
+                with patch.object(collector,"MAX_FILES",len(src) if action=="cap_new" else collector.MAX_FILES):
+                    late = capture(changing,target)
+            result = audit(target)
+            if action in ("stable","unrelated"):
+                assert late["capture_status"]=="CAPTURED" and not late["issues"]
+                assert comparison(target)["comparable"]
+            else:
+                assert late["capture_status"]=="PARTIAL", (action,late["capture_status"],late["issues"])
+                assert late["issues"] and not comparison(target)["comparable"], action
+                assert "intake_manifest.json" in result["errors"]
+            # No new file can be silently added to a completed capture;
+            # when there is capacity it is represented as an unreadable name.
+            if action in ("new","rename"):
+                assert result["highest_attempt"]==newest[:-3]+"TXT"
+                assert result["manifest"][newest]["status"]=="unreadable"
+                assert {"name":newest,"status":"not_captured"} in late["files"]
+            if action=="cap_new":
+                assert len(late["files"])==len(src)
+            with ZipFile(target) as a:
+                assert a.read(first)==src[first], action
+                assert json.loads(a.read("intake_manifest.json"))==late
+                assert newest not in a.namelist()  # preserve the original snapshot bytes only
+                if action in ("new","cap_new","rename"):
+                    assert (changing/newest).exists()
+        # A failed initial stat is explicitly recorded, even if later reads
+        # would be successful. Do not accidentally capture bytes in that case.
+        initial_folder=root/"qa23_initial_stat"
+        initial_folder.mkdir()
+        for k,v in src.items():(initial_folder/k).write_bytes(v)
+        initial_target=root/"qa23_initial_stat.zip"
+        def fail_initial(path,*args,**kwargs):
+            if path==initial_folder/first:raise OSError("injected initial stat failure")
+            return real_lstat(path,*args,**kwargs)
+        with patch.object(Path,"lstat",fail_initial):
+            initial_bad=capture(initial_folder,initial_target)
+        assert initial_bad["capture_status"]=="PARTIAL"
+        assert {"name":first,"status":"not_captured"} in initial_bad["files"]
+        assert not comparison(initial_target)["comparable"]
+        print("PASS QA-23: new/deleted/changed/replaced/renamed report, initial/final stat and final listing failures, folder replacement, cap, unrelated and stable controls")
+
         before = z.read_bytes()
         link = root / "dangling.zip"
         link.symlink_to(root / "target.zip")
