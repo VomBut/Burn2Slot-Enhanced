@@ -182,12 +182,27 @@ static bool ru=true,requireConsent=false;
 static unsigned clears=0,picks=0;
 void printTop(const char*,...){}
 bool singleScreen(){return true;}
-void toggleScreens(){}
+static unsigned toggleCalls=0;
+void toggleScreens(){++toggleCalls;}
 unsigned screenSwitchCount(){return 0;}
 bool russianUi(){return ru;}
 void toggleLanguage(){ru=!ru;}
 const char* tr(const char* a,const char* b){return ru?a:b;}
 static unsigned liveCounts=0;
+static std::string row(unsigned y);
+static std::string screenLine(const char* text){
+    uint16_t cells[64];std::fill_n(cells,64,32);
+    b2sui::Screen screen{cells};
+    b2sui::render(screen,text);
+    assert(screen.y==0&&screen.x<=32);
+    return std::string(cells,cells+32);
+}
+static void checkNorScope(){
+    assert(row(16)==screenLine(ru?"Проверка всех секторов NOR":"Checking all NOR sectors"));
+    assert(row(14)==screenLine(ru?"Не отключать питание":"Do not power off"));
+    assert(row(15)==screenLine(ru?"B: остановить без отката":"B: stop (no rollback)"));
+    assert(row(17)==std::string(32,' '));
+}
 static bool cancelBeforeManualInit=false;
 int printBottom(const char* fmt,...){
     char buf[2048];va_list args;va_start(args,fmt);int n=vsnprintf(buf,sizeof(buf),fmt,args);va_end(args);
@@ -201,6 +216,8 @@ int printBottom(const char* fmt,...){
         assert(sscanf(buf+8,"%u/%u",&done,&total)==2&&total==128);
         assert(done==liveCounts%129);
         assert(quickDash.lines[unsigned(QuickStage::Nor)].state==QuickState::Running);
+        if(runMode==SessionMode::QuickWrite&&selected.bytes==56584&&
+           !writeStop.requested&&(done==0||done==64||done==128))checkNorScope();
         ++liveCounts;
     }
     return n;
@@ -371,6 +388,43 @@ static void checkNorLine(){
     quickNorDetail(NorStep::Verify,0,128);
     assert(row(12)==std::string(32,' ')&&bus.romWrites==rom&&bus.saveWrites==save);
     puts("PASS UI-331: RU/EN 32 cells, 1024 sectors, no spill, no redraw of dashboard or writes");
+}
+static void checkQuickNorProgress(){
+    clockOk=true;
+    for(bool language:{false,true}){
+        ru=language;runMode=SessionMode::QuickWrite;
+        quickDash.prepare(runMode);quickDrawAll();beginWrite();
+        const auto before=clears, switches=toggleCalls;
+        liveCounts=0;
+        quickEvent(QuickStage::Nor,QuickState::Running);
+        const auto start=quickStart[unsigned(QuickStage::Nor)];
+        for(unsigned i=0;i<=64;++i){
+            hostTicks()=start+i*1000;
+            quickNorDetail(NorStep::EraseMark,i,128);
+            if(i==0||i==64)checkNorScope();
+        }
+        assert(row(12).find("64/128")!=std::string::npos);
+        assert(row(13).find("~01:04")!=std::string::npos);
+        fakeKey=KEY_SELECT;quickProgress("NOR MARK",64,384);
+        assert(toggleCalls==switches+1&&clears==before);
+        checkNorScope();
+        quickEvent(QuickStage::Nor,QuickState::Passed);
+        quickEvent(QuickStage::Write,QuickState::Running);
+        assert(row(16)==std::string(32,' ')&&row(13)==std::string(32,' '));
+        assert(row(15).find("B:")==0&&clears==before);
+        finishWrite();liveCounts=0;
+
+        quickDash.prepare(runMode);quickDrawAll();beginWrite();
+        quickEvent(QuickStage::Nor,QuickState::Running);
+        fakeKey=KEY_B;quickProgress("NOR MARK",0,384);
+        assert(writeStop.requested&&row(15)==screenLine(ru?"Остановка...":"Stopping..."));
+        finishWrite();quickDash.abort();
+        quickEvent(QuickStage::Report,QuickState::Running);
+        assert(row(16)==std::string(32,' '));
+        writeStop={};
+    }
+    clockOk=false;
+    puts("PASS M04-02: RU/EN NOR scope, 32 cells, sector 0/64, ETA, SELECT, B, write and report transitions");
 }
 static void checkNorEta(){
     NorPassEta eta;
@@ -1323,6 +1377,7 @@ int main(int argc,char** argv){
     checkCacheMode();
     checkNorLine();
     checkNorEta();
+    checkQuickNorProgress();
     char root[]="/tmp/b319-session-XXXXXX";assert(mkdtemp(root));base=root;
     auto cwd=fs::current_path();
     clockOk=sdReady=true;clockSampleMs=63;

@@ -494,6 +494,14 @@ static void quickEvent(QuickStage stage,QuickState state){
         iprintf("\x1b[12;0H                                \x1b[13;0H                                ");
     }
     if(state==QuickState::Running)iprintf("\x1b[13;0H                                ");
+    // NOR preparation covers all sectors even when the ROM is tiny.
+    // Aborted sessions can go straight to Report without a NOR end event.
+    if(runMode==SessionMode::QuickWrite){
+        if(stage==QuickStage::Nor&&state==QuickState::Running)
+            iprintf("\x1b[16;0H%s",tr("Проверка всех секторов NOR","Checking all NOR sectors"));
+        else if(stage==QuickStage::Nor||(stage==QuickStage::Report&&state==QuickState::Running))
+            iprintf("\x1b[16;0H                                ");
+    }
     if(quickDash.mark(stage,state))quickDrawLine(stage);
     if(stage==QuickStage::ReadSD&&state==QuickState::Passed){
         hasRom=selected.ok;
