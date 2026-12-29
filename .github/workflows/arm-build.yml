@@ -22,14 +22,14 @@ jobs:
       - name: Extract pinned devkitARM
         run: bash .github/ci/sdk.sh
       - name: Build and verify NDS and GBA
-        run: bash .github/ci/build.sh arm
+        run: bash .github/ci/debian.sh arm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b2s-arm-${{ github.sha }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/b2s/commit.txt
-            ${{ runner.temp }}/b2s/SHA256SUMS
-            ${{ runner.temp }}/b2s/*.nds
-            ${{ runner.temp }}/b2s/*.gba
+            ${{ runner.temp }}/ci-output/b2s/commit.txt
+            ${{ runner.temp }}/ci-output/b2s/SHA256SUMS
+            ${{ runner.temp }}/ci-output/b2s/*.nds
+            ${{ runner.temp }}/ci-output/b2s/*.gba

@@ -28,6 +28,7 @@ case "$mode" in
     python3 -B tests/release_check.py "$out/source.zip" --version "$version" \
       --source-sha256 "$hash" --out "$out/int02" "${args[@]}"
     (cd "$out" && sha256sum int02/artifacts/* >> SHA256SUMS)
+    cat "$out/SHA256SUMS"
     ;;
   *) exit 2 ;;
 esac
