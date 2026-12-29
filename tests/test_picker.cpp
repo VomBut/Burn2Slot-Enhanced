@@ -4,6 +4,8 @@
 #include "file_browse.h"
 #include "util.h"
 #include <cassert>
+#include <cerrno>
+#include <cstring>
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
@@ -20,6 +22,21 @@ static size_t nextFrame;
 static unsigned switches, checks;
 static bool ru;
 static std::string output;
+static const char* chdirFaultPath=nullptr;
+static int chdirFaultError;
+static unsigned chdirCalls, chdirFailures, faultChecks;
+extern "C" int __real_chdir(const char*);
+extern "C" int __wrap_chdir(const char* path){
+    if(chdirFaultPath){
+        ++chdirCalls;
+        if(!chdirFailures&&!strcmp(path,chdirFaultPath)){
+            ++chdirFailures;
+            errno=chdirFaultError;
+            return -1;
+        }
+    }
+    return __real_chdir(path);
+}
 void scanKeys() {
     // A bug that hangs or ignores cancel fails rather than looping forever.
     assert(nextFrame < frames.size());
@@ -50,6 +67,40 @@ static void check(const fs::path& start, bool destructive,
     assert(selected==expected && nextFrame==frames.size());
     assert(switches==expectedSwitches);
     ++checks;
+}
+// A directory can disappear/become inaccessible between listing and chdir.
+// Keep a viable ROM in the old directory; a silent navigation failure must
+// never let that ROM be returned as the result of this picker invocation.
+static void checkDirectoryFault(const fs::path& dir,bool destructive,unsigned direction,
+                                int error,unsigned exitKind){
+    fs::current_path(dir);
+    frames.clear();
+    if(direction==0)frames.push_back(tap(KEY_DOWN)); // index 1 = child
+    frames.push_back(tap(direction==2?KEY_B:KEY_A)); // child / parent A / parent B
+    // The old picker resets the cursor on failure and would select old.gba.
+    frames.push_back(tap(KEY_DOWN));
+    frames.push_back(tap(KEY_DOWN));
+    frames.push_back(tap(KEY_A|KEY_L));
+    // A held B repeat must not dismiss the error (fresh confirmation only).
+    frames.push_back({0,KEY_B,KEY_B});
+    frames.push_back(tap(KEY_SELECT));
+    if(exitKind==2)frames.push_back({0,0,0,true});
+    else frames.push_back(tap(exitKind==0?KEY_B:KEY_START));
+    nextFrame=switches=0;current={};output.clear();
+    chdirFaultPath=direction==0?"child":"..";
+    chdirFaultError=error;chdirCalls=chdirFailures=0;
+    const auto selected=browseForFile({".gba"},1024,false,destructive);
+    chdirFaultPath=nullptr;
+    if(!selected.empty())fprintf(stderr,"QA-20 FAIL: chdir failed but returned %s\n",selected.c_str());
+    assert(selected.empty()&&nextFrame==frames.size());
+    assert(chdirFailures==1&&chdirCalls==1&&fs::current_path()==dir);
+    assert(switches==1);
+    const auto message=output.find(ru?"Ошибка смены папки":"Folder change failed");
+    assert(message!=std::string::npos);
+    assert(output.find("SD errno: "+std::to_string(error),message)!=std::string::npos);
+    assert(output.find(ru?"Выбор отменён":"Selection cancelled",message)!=std::string::npos);
+    assert(output.find("old.gba",message)==std::string::npos);
+    ++faultChecks;
 }
 int main(){
     char tmp[]="/tmp/b2s-picker-XXXXXX";
@@ -104,6 +155,18 @@ int main(){
         check(many,true,{tap(KEY_UP),tap(KEY_A|KEY_L)},(many/"rom23.gba").string());
         fs::remove_all(many);
     }
+    const auto faultDir=root/"faults";
+    fs::create_directories(faultDir/"child");
+    std::ofstream(faultDir/"old.gba")<<std::string(512,'z');
+    for(bool lang:{false,true}){
+        ru=lang;
+        for(bool destructive:{false,true})
+            for(unsigned direction=0;direction<3;++direction)
+                for(int error:{EACCES,EIO})
+                    for(unsigned exitKind=0;exitKind<3;++exitKind)
+                        checkDirectoryFault(faultDir,destructive,direction,error,exitKind);
+    }
     fs::current_path(old);fs::remove_all(root);
+    printf("PASS QA-20: %u RU/EN directory failure cases; no file returned, B/START/shutdown, fresh keys, screen toggle\n",faultChecks);
     printf("PASS actual file picker: %u RU/EN scripted cases, filtering, paging, cancel, screen toggle, shutdown and fresh L+A gate\n",checks);
 }
