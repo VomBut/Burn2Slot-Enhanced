@@ -1,6 +1,6 @@
 # Burn2Slot Enhanced — PROJECT_STATE
 
-Updated: 2026-12-29 · checkpoint-072 · GPL-3.0-or-later
+Updated: 2026-12-29 · checkpoint-077 · GPL-3.0-or-later
 
 ## Current status
 
@@ -13,6 +13,10 @@ Updated: 2026-12-29 · checkpoint-072 · GPL-3.0-or-later
 ## QA-17
 
 After an automatic TXT failure, Y exports a separate B/R copy without repeating cartridge commands, picker, NOR/SAVE, ROM write/readback or SD series. The first result remains FAIL in the report and UI; the new receipt is verified independently. B returns, START exits. A second failure can be retried unless previous S integrity has failed. A successful copy blocks a redundant repeat. Existing diagnostic and write gates are unchanged.
+
+## Coordination
+
+[Task queue](https://github.com/VomBut/Burn2Slot-Enhanced/issues) · [Start here](CONTRIBUTING.md) · [Roadmap](WORK_PLAN.md). Candidate baseline [PR #2](https://github.com/VomBut/Burn2Slot-Enhanced/pull/2), commit `0c94c57258a8f9da7cf028d0481db0483b156a8b`. The old master snapshot predates this candidate. Default branch updates require an owner merge through a PR. No second reviewer required. Keep release checks separate from collaboration edits.
 
 ## Next
 
