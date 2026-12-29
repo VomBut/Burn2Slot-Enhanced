@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <unistd.h>
+#include <dirent.h>
 
 namespace fs = std::filesystem;
 struct Frame { unsigned down, repeat, held; bool shutdown=false; };
@@ -36,6 +37,61 @@ extern "C" int __wrap_chdir(const char* path){
         }
     }
     return __real_chdir(path);
+}
+// Directory I/O fault injection on one scan only. A real DIR is closed
+// even when the wrapper reports a synthetic close error.
+enum class ListFault { None, Read, Open, Close, ReadAndClose, Empty, OpenNoErrno, CloseNoErrno };
+static ListFault listFault=ListFault::None;
+static DIR* faultHandle=nullptr;
+static unsigned targetScan, scans, listingReads, listingCloses, listingFaultChecks, eofChecks;
+static int listError;
+extern "C" DIR* __real_opendir(const char*);
+extern "C" struct dirent* __real_readdir(DIR*);
+extern "C" int __real_closedir(DIR*);
+extern "C" DIR* __wrap_opendir(const char* path){
+    if(listFault==ListFault::None)return __real_opendir(path);
+    if(++scans!=targetScan)return __real_opendir(path);
+    if(listFault==ListFault::Open||listFault==ListFault::OpenNoErrno){
+        errno=listFault==ListFault::OpenNoErrno?0:listError;
+        return nullptr;
+    }
+    faultHandle=__real_opendir(path);
+    assert(faultHandle);
+    // A successful open can leave errno from an earlier operation.
+    if(listFault==ListFault::Empty)errno=EACCES;
+    return faultHandle;
+}
+extern "C" struct dirent* __wrap_readdir(DIR* handle){
+    if(handle!=faultHandle||listFault==ListFault::None)return __real_readdir(handle);
+    ++listingReads;
+    if(listFault==ListFault::Empty){
+        assert(errno==0); // normal EOF must not inherit stale errno
+        return nullptr;
+    }
+    if(listFault==ListFault::Read||listFault==ListFault::ReadAndClose){
+        static struct dirent entry{};
+        if(listingReads<=2){
+            strcpy(entry.d_name,listingReads==1?"..":"old.gba");
+            return &entry;
+        }
+        errno=listError;
+        return nullptr;
+    }
+    return __real_readdir(handle);
+}
+extern "C" int __wrap_closedir(DIR* handle){
+    bool targeted=listFault!=ListFault::None&&handle==faultHandle;
+    int result=__real_closedir(handle);
+    if(!targeted)return result;
+    faultHandle=nullptr;
+    ++listingCloses;
+    assert(result==0);
+    if(listFault==ListFault::Close||listFault==ListFault::ReadAndClose||listFault==ListFault::CloseNoErrno){
+        errno=listFault==ListFault::ReadAndClose?(listError==EIO?EACCES:EIO):
+            listFault==ListFault::CloseNoErrno?0:listError;
+        return -1;
+    }
+    return result;
 }
 void scanKeys() {
     // A bug that hangs or ignores cancel fails rather than looping forever.
@@ -102,6 +158,49 @@ static void checkDirectoryFault(const fs::path& dir,bool destructive,unsigned di
     assert(output.find("old.gba",message)==std::string::npos);
     ++faultChecks;
 }
+static void checkListingFault(const fs::path& dir,bool destructive,unsigned direction,
+                              ListFault fault,int error,unsigned exitKind){
+    fs::current_path(dir);
+    frames.clear();
+    if(direction==1){
+        frames.push_back(tap(KEY_DOWN)); // child
+        frames.push_back(tap(KEY_A));
+    }else if(direction==2)frames.push_back(tap(KEY_B));
+    // A partial scan with '..' and old.gba would allow this selection.
+    frames.push_back(tap(KEY_DOWN));
+    frames.push_back(tap(KEY_A|KEY_L));
+    frames.push_back({0,KEY_B,KEY_B});
+    frames.push_back(tap(KEY_SELECT));
+    if(exitKind==2)frames.push_back({0,0,0,true});
+    else frames.push_back(tap(exitKind==0?KEY_B:KEY_START));
+    nextFrame=switches=0;current={};output.clear();
+    listFault=fault;listError=error;targetScan=direction==0?1:2;
+    scans=listingReads=listingCloses=0;faultHandle=nullptr;
+    const auto selected=browseForFile({".gba"},1024,false,destructive);
+    listFault=ListFault::None;
+    if(!selected.empty())fprintf(stderr,"QA-22 FAIL: incomplete listing returned %s\n",selected.c_str());
+    assert(selected.empty()&&nextFrame==frames.size());
+    assert(scans==targetScan&&faultHandle==nullptr);
+    bool openFailed=fault==ListFault::Open||fault==ListFault::OpenNoErrno;
+    assert(listingCloses==(openFailed?0u:1u));
+    if(fault==ListFault::Read||fault==ListFault::ReadAndClose)assert(listingReads==3);
+    assert(switches==1);
+    auto msg=output.find(ru?"Ошибка чтения папки":"Folder read failed");
+    assert(msg!=std::string::npos);
+    int expected=(fault==ListFault::OpenNoErrno||fault==ListFault::CloseNoErrno)?EIO:error;
+    assert(output.find("SD errno: "+std::to_string(expected),msg)!=std::string::npos);
+    assert(output.find(ru?"Выбор отменён":"Selection cancelled",msg)!=std::string::npos);
+    assert(output.find("old.gba",msg)==std::string::npos);
+    ++listingFaultChecks;
+}
+static void checkEmptyListing(const fs::path& dir,bool destructive){
+    listFault=ListFault::Empty;targetScan=1;scans=listingReads=listingCloses=0;faultHandle=nullptr;
+    check(dir,destructive,{tap(KEY_SELECT),tap(KEY_A|KEY_L),tap(KEY_START)},"",1);
+    listFault=ListFault::None;
+    assert(scans==1&&listingReads==1&&listingCloses==1&&faultHandle==nullptr);
+    assert(output.find("SD errno:")==std::string::npos);
+    ++eofChecks;
+}
 int main(){
     char tmp[]="/tmp/b2s-picker-XXXXXX";
     assert(mkdtemp(tmp));
@@ -166,7 +265,23 @@ int main(){
                     for(unsigned exitKind=0;exitKind<3;++exitKind)
                         checkDirectoryFault(faultDir,destructive,direction,error,exitKind);
     }
+    // Each possible scan target has a real, selectable ROM.
+    std::ofstream(faultDir/"child"/"old.gba")<<std::string(512,'z');
+    std::ofstream(root/"old.gba")<<std::string(512,'z');
+    for(bool lang:{false,true}){
+        ru=lang;
+        for(bool destructive:{false,true}){
+            for(unsigned direction=0;direction<3;++direction)
+                for(auto fault:{ListFault::Read,ListFault::Open,ListFault::Close,ListFault::ReadAndClose,
+                                ListFault::OpenNoErrno,ListFault::CloseNoErrno})
+                    for(int error:{EACCES,EIO})
+                        for(unsigned exitKind=0;exitKind<3;++exitKind)
+                            checkListingFault(faultDir,destructive,direction,fault,error,exitKind);
+            checkEmptyListing(faultDir,destructive);
+        }
+    }
     fs::current_path(old);fs::remove_all(root);
+    printf("PASS QA-22: %u directory I/O fault checks and %u empty EOF controls\n",listingFaultChecks,eofChecks);
     printf("PASS QA-20: %u RU/EN directory failure cases; no file returned, B/START/shutdown, fresh keys, screen toggle\n",faultChecks);
     printf("PASS actual file picker: %u RU/EN scripted cases, filtering, paging, cancel, screen toggle, shutdown and fresh L+A gate\n",checks);
 }
