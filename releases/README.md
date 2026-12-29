@@ -1,6 +1,8 @@
 # Experimental build artifacts
 
-## v0.3.53 QA-19 — latest built candidate (HOST_ARM_PASS_DS_BLOCKED)
+The QA-20 picker fix is in the source tree. The QA-19 NDS below predates that fix. Keep the existing read-only DS-01 test protocol for this packet.
+
+## v0.3.53 QA-19 — published DS-01 packet (HOST_ARM_PASS_DS_BLOCKED)
 Source correspondence: [QA-19 PR #12](https://github.com/VomBut/Burn2Slot-Enhanced/pull/12), exact source commit `ca547d1fcaff2a61f97d1fa5599361c90941d49f`. All 236 source files were verified against the source ZIP. Coordination files and release assets are additional to the source.
 
 | File | Bytes | SHA-256 |
