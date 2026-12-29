@@ -2,16 +2,18 @@
 
 [Очередь и исполнители](https://github.com/VomBut/Burn2Slot-Enhanced/issues) · [Как начать](CONTRIBUTING.md) · [Состояние](PROJECT_STATE.md)
 
-## Текущий цикл v0.3.53
+## Ближайшая цель — [запись и запуск игры после выключения](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27)
 
-| Задача | Когда начинать | Результат и границы |
+База v0.3.53. Текущий цикл заканчивается измеримым результатом для пользователя либо проверкой конкретного условия выпуска. Состояние задач и занятость проверяйте в Issues перед стартом.
+
+| Очередь | Работа | Критерий завершения |
 |---|---|---|
-| [TEAM-01](https://github.com/VomBut/Burn2Slot-Enhanced/issues/3) | Параллельно | Интегратор ведёт общие инструкции и шаблоны |
-| [BUILD-03](https://github.com/VomBut/Burn2Slot-Enhanced/issues/4) | Сразу | Сборка вне исходников, доказательства в Issue |
-| [DOC-01](https://github.com/VomBut/Burn2Slot-Enhanced/issues/5) | Сразу | Только docs/REPORT_RESULTS_RU.md |
-| [SAVE-02](https://github.com/VomBut/Burn2Slot-Enhanced/issues/6) | Сразу | Только docs/SAVE_MATRIX_RU.md |
-| [QA-18](https://github.com/VomBut/Burn2Slot-Enhanced/issues/7) | После BUILD-03 PASS | Один воспроизводимый сценарий в Issue |
-| [DS-01](https://github.com/VomBut/Burn2Slot-Enhanced/issues/8) | После BUILD-03 PASS и выдачи комплекта | Один сеанс без записи в картридж |
+| [Первая · #29](https://github.com/VomBut/Burn2Slot-Enhanced/issues/29) | Сравнить короткую игру с 8 МиБ на одной модели NOR | Разбивка операций по этапам и вывод, какую лишнюю работу можно безопасно убрать. Время на DS измеряется отдельно |
+| [Параллельно · #28](https://github.com/VomBut/Burn2Slot-Enhanced/issues/28) | Экран подготовки RU/EN | Понятны проверка всей области NOR, ход по секторам и остановка B |
+| [На DS · #8](https://github.com/VomBut/Burn2Slot-Enhanced/issues/8) | Один перенос microSD, только чтение картриджа | Сравнить A/Y и последний отчёт после перезапуска. При предупреждении остановиться |
+| [Резерв · #25](https://github.com/VomBut/Burn2Slot-Enhanced/issues/25) | Точный конец TXT | Повысить приоритет при подтверждённой порче отчётов. Связь с физической потерей файла пока не установлена |
+
+После #29 берём одно доказанное ускорение. Если безопасного выигрыша нет, переходим к проверке сценария записи, отмены и сверки на модели шины. Проверки профиля, геометрии, ёмкости, SAVE и полного чтения сохраняем. CI #13/#14 ждёт отдельного решения владельца.
 
 ## Условия перехода к 1.0
 
