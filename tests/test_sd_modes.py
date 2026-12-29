@@ -3,7 +3,10 @@
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
+import stat
+from unittest.mock import patch
+import os
 import subprocess
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from B2S_SD_Check import compare_modes,crc,render,save_summary,audit
@@ -85,7 +88,7 @@ def run(folder):
         # SD-13 fingerprints include corrupt and empty bytes, and explicitly
         # distinguish missing from unreadable. No writes to input archive.
         import hashlib
-        assert good["analyzer_revision"]=="QA-19"
+        assert good["analyzer_revision"]=="QA-21"
         assert set(good["manifest"])==set(src)
         for k,v in src.items():
             assert good["manifest"][k]==dict(status="read",bytes=len(v),crc32=crc(v),sha256=hashlib.sha256(v).hexdigest())
@@ -95,6 +98,86 @@ def run(folder):
             if data is None: assert br not in result["manifest"]
             elif status=="unreadable": assert "sha256" not in result["manifest"][br] and result["manifest"][br]["status"]=="unreadable"
             else: assert result["manifest"][br]["bytes"]==0 and result["manifest"][br]["sha256"]==hashlib.sha256(b"").hexdigest()
+        # QA-21: direct/manual intake must retain invalid report entries.
+        folder82=Path(tmp)/"direct"
+        folder82.mkdir()
+        for k,v in src.items(): (folder82/k).write_bytes(v)
+        assert compare_modes(folder82,*receipts)["comparable"]
+        def blocked(path,name):
+            result=audit(path)
+            assert result["highest_attempt"]==name[:-3]+"TXT",result["highest_attempt"]
+            assert result["manifest"][name]["status"]=="unreadable",result["manifest"].get(name)
+            assert name in result["errors"]
+            assert not compare_modes(path,*receipts)["comparable"]
+        newest="B3539999.TMP"
+        entry=folder82/newest
+        entry.mkdir()
+        blocked(folder82,newest)
+        entry.rmdir()
+        for target in (folder82/db,folder82/"absent"):
+            entry.symlink_to(target)
+            blocked(folder82,newest)
+            assert entry.is_symlink()
+            entry.unlink()
+        if hasattr(os,"mkfifo"):
+            os.mkfifo(entry)
+            blocked(folder82,newest)
+            entry.unlink()
+        # Detect stat/open failure for a named report, even when older pairs match.
+        entry.write_bytes(b"latest attempt")
+        real_lstat=Path.lstat
+        def failed_lstat(path,*args,**kwargs):
+            if path==entry: raise OSError("injected lstat failure")
+            return real_lstat(path,*args,**kwargs)
+        with patch.object(Path,"lstat",failed_lstat): blocked(folder82,newest)
+        entry.unlink()
+        # File replaced between metadata check and opening.
+        real_open=os.open
+        def changed_open(path,flags,*args,**kwargs):
+            if Path(path)==folder82/db:
+                (folder82/db).write_bytes(src[db]+b"changed")
+            return real_open(path,flags,*args,**kwargs)
+        with patch.object(os,"open",changed_open):
+            changed=compare_modes(folder82,*receipts)
+        assert changed["manifest"][db]["status"]=="unreadable"
+        assert not changed["comparable"]
+        (folder82/db).write_bytes(src[db])
+        assert compare_modes(folder82,*receipts)["comparable"]
+        # ZIP files support Unix entry types; never treat directory or link as a report.
+        manual=Path(tmp)/"manual.zip"
+        for kind in ("directory","unix_dir","symlink","fifo"):
+            with ZipFile(manual,"w") as archive:
+                for k,v in src.items(): archive.writestr("reports/"+k,v)
+                if kind=="directory": archive.writestr("reports/"+newest+"/",b"")
+                else:
+                    item=ZipInfo("reports/"+newest)
+                    item.create_system=3
+                    item.external_attr=({"unix_dir":stat.S_IFDIR,"symlink":stat.S_IFLNK,"fifo":stat.S_IFIFO}[kind]|0o755)<<16
+                    archive.writestr(item,src[db])
+            baseline=manual.read_bytes()
+            blocked(manual,newest)
+            assert baseline==manual.read_bytes()
+        # Link metadata must defeat even a byte-perfect B receipt.
+        with ZipFile(manual,"w") as archive:
+            for k,v in src.items():
+                if k==db:
+                    item=ZipInfo("reports/"+k)
+                    item.create_system=3
+                    item.external_attr=(stat.S_IFLNK|0o777)<<16
+                    archive.writestr(item,v)
+                else: archive.writestr("reports/"+k,v)
+        link_receipt=compare_modes(manual,*receipts)
+        assert link_receipt["groups"]["default"]["receipt_checks"][db]=="unreadable"
+        assert not link_receipt["comparable"]
+        # An unrelated file failing metadata lookup must not break report intake.
+        irrelevant=folder82/"unrelated.sav"
+        irrelevant.touch()
+        def unrelated_lstat(path,*args,**kwargs):
+            if path==irrelevant: raise OSError("unrelated file")
+            return real_lstat(path,*args,**kwargs)
+        with patch.object(Path,"lstat",unrelated_lstat):
+            assert compare_modes(folder82,*receipts)["comparable"]
+        print("PASS QA-21: direct directory/link/dangling-link/FIFO/stat failure, unstable open, ZIP directory/Unix directory/link/FIFO, byte-perfect link receipt, irrelevant file; intact controls")
         good=check()
         before=z.read_bytes()
         out=Path(tmp)/"summary.json"

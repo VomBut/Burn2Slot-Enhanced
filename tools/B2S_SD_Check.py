@@ -4,6 +4,8 @@
 import argparse
 import hashlib
 import json
+import os
+import stat
 import re
 import sys
 import zipfile
@@ -14,7 +16,7 @@ NAME = re.compile(r"[BRST]353[0-9]{4}\.(?:TXT|TMP)", re.ASCII)
 SIZES = (255,511,512,513,1023,1024,2048,2071,4096,8193)
 METRICS = "AUTO_before_report_ms AUTO_NOR_ms AUTO_WRITE_ms ERASE_verified_count READBACK_checked_bytes READBACK_bad_bytes ROM_test_passes SAVE_test_passes".split()
 LIMIT = 32768
-ANALYZER_REVISION = "QA-19"
+ANALYZER_REVISION = "QA-21"
 INTAKE = "intake_manifest.json"
 INTAKE_LIMIT = 4 * 1024 * 1024
 
@@ -97,13 +99,42 @@ def intake_faults(raw, files, faults):
         warn(INTAKE, "пустая опись со статусом CAPTURED")
 
 
+def directory_reader(path):
+    """Return the size and a bounded reader for one ordinary, stable file."""
+    try:
+        before = path.lstat()
+    except OSError:
+        return -1, None
+    if not stat.S_ISREG(before.st_mode):
+        return -1, None
+
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+
+    def read(limit):
+        flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0) |
+                 getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(os.open(path, flags), "rb") as f:
+            opened = os.fstat(f.fileno())
+            if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(before):
+                raise ValueError("файл изменился до чтения")
+            data = f.read(limit + 1)
+            after = os.fstat(f.fileno())
+        if identity(after) != identity(before) or identity(path.lstat()) != identity(before):
+            raise ValueError("файл изменился при чтении")
+        return data
+
+    return before.st_size, read
+
+
 def collect(path):
     # Single directory only. Never extract archive paths or follow links.
     files, folders, faults = {}, set(), {}
     total = 0
     intake_seen, intake_data, intake_folder = False, None, ""
 
-    def add_intake(name, size, opener):
+    def add_intake(name, size, reader):
         nonlocal intake_seen, intake_data, intake_folder
         if intake_seen:
             faults[INTAKE] = "несколько описей сборщика"
@@ -114,15 +145,14 @@ def collect(path):
         try:
             if not 0 <= size <= INTAKE_LIMIT:
                 raise ValueError("размер описи")
-            with opener() as f:
-                data = f.read(INTAKE_LIMIT + 1)
+            data = reader(INTAKE_LIMIT)
             if len(data) != size:
                 raise ValueError("длина описи")
             intake_data = data
         except (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, ValueError):
             faults[INTAKE] = "не удалось прочитать опись сборщика"
 
-    def add(name, size, opener):
+    def add(name, size, reader):
         nonlocal total
         folder, _, leaf = name.replace(chr(92),"/").rpartition("/")
         key = leaf.upper()
@@ -134,15 +164,17 @@ def collect(path):
         if key in files:
             raise ValueError("Повтор имени без учёта регистра: "+key)
         files[key] = None
-        total += size
+        total += max(size, 0)
         if len(files)>4000 or total>32*1024*1024:
             raise ValueError("Лимит — 4000 файлов и 32 МиБ отчётов.")
+        if size < 0:
+            faults[key]="не обычный файл или не удалось получить сведения о файле"
+            return
         if size>LIMIT:
             faults[key]="размер более 32 КиБ"
             return
         try:
-            with opener() as f:
-                b=f.read(LIMIT+1)
+            b=reader(LIMIT)
             if len(b)!=size:
                 raise ValueError("длина файла изменилась")
             files[key]=b
@@ -150,21 +182,31 @@ def collect(path):
             faults[key]="не удалось прочитать файл или проверить ZIP"
     if path.is_dir():
         for p in path.iterdir():
-            if p.name.lower() == INTAKE:
-                if p.is_file() and not p.is_symlink():
-                    add_intake(p.name, p.stat().st_size, lambda: p.open("rb"))
-                else:
-                    add_intake(p.name, -1, None)
-            elif p.is_file() and not p.is_symlink():
-                add(p.name,p.stat().st_size,lambda: p.open("rb"))
+            is_intake = p.name.lower() == INTAKE
+            if not is_intake and not (p.name.isascii() and NAME.fullmatch(p.name.upper())):
+                continue
+            size, reader = directory_reader(p)
+            # The name itself is evidence even when lstat fails or the
+            # entry is a directory, link or special file.
+            (add_intake if is_intake else add)(p.name, size, reader)
     else:
         with zipfile.ZipFile(path) as z:
             for item in z.infolist():
-                leaf = item.filename.replace(chr(92), "/").rstrip("/").rpartition("/")[2]
-                if leaf.lower() == INTAKE:
-                    add_intake(item.filename, -1 if item.is_dir() else item.file_size, lambda: z.open(item))
-                elif not item.is_dir():
-                    add(item.filename,item.file_size,lambda: z.open(item))
+                normalized = item.filename.replace(chr(92), "/")
+                name = normalized.rstrip("/")
+                leaf = name.rpartition("/")[2]
+                is_intake = leaf.lower() == INTAKE
+                if not is_intake and not (leaf.isascii() and NAME.fullmatch(leaf.upper())):
+                    continue
+                mode = stat.S_IFMT(item.external_attr >> 16) if item.create_system == 3 else 0
+                ordinary = (not normalized.endswith("/") and not item.is_dir() and
+                            not (item.external_attr & 0x10) and mode in (0, stat.S_IFREG))
+
+                def read(limit):
+                    with z.open(item) as f:
+                        return f.read(limit + 1)
+
+                (add_intake if is_intake else add)(name, item.file_size if ordinary else -1, read)
     if intake_seen:
         if folders and intake_folder not in folders:
             faults[INTAKE] = "опись в другой папке архива"
