@@ -6,7 +6,9 @@ docker pull --platform linux/amd64 "$image"
 cid=$(docker create --platform linux/amd64 "$image" /bin/true)
 trap 'docker rm -v "$cid" >/dev/null' EXIT
 sdk="$RUNNER_TEMP/devkitpro"
-docker cp "$cid:/opt/devkitpro" "$sdk"
+mkdir "$sdk"
+docker cp "$cid:/opt/devkitpro/." - | tar -xf - --no-same-owner --exclude=pacman -C "$sdk"
+test -x "$sdk/devkitARM/bin/arm-none-eabi-gcc"
 echo "DEVKITPRO=$sdk" >> "$GITHUB_ENV"
 echo "DEVKITARM=$sdk/devkitARM" >> "$GITHUB_ENV"
 printf '%s\n' "$sdk/devkitARM/bin" "$sdk/tools/bin" >> "$GITHUB_PATH"

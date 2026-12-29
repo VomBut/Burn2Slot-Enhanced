@@ -20,4 +20,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Run host checks
-        run: bash .github/ci/host.sh
+        run: bash .github/ci/debian.sh host
