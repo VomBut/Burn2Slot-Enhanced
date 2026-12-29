@@ -14,7 +14,9 @@ NAME = re.compile(r"[BRST]353[0-9]{4}\.(?:TXT|TMP)", re.ASCII)
 SIZES = (255,511,512,513,1023,1024,2048,2071,4096,8193)
 METRICS = "AUTO_before_report_ms AUTO_NOR_ms AUTO_WRITE_ms ERASE_verified_count READBACK_checked_bytes READBACK_bad_bytes ROM_test_passes SAVE_test_passes".split()
 LIMIT = 32768
-ANALYZER_REVISION = "QA-15"
+ANALYZER_REVISION = "QA-19"
+INTAKE = "intake_manifest.json"
+INTAKE_LIMIT = 4 * 1024 * 1024
 
 def crc(b):
     return "%08X" % (zlib.crc32(b) & 0xffffffff)
@@ -23,10 +25,103 @@ def sample(i):
     prefix = ("B2S SD test T353%04d.TXT\n" % i).encode()
     return prefix + bytes(65+(j+i)%26 for j in range(len(prefix),SIZES[i%10]-11)) + b"REPORT_END\n"
 
+def intake_faults(raw, files, faults):
+    """An intake manifest records collection evidence, never a DS verdict."""
+    def warn(key, message):
+        faults[key] = faults[key] + " / " + message if key in faults else message
+
+    def unique_fields(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("повтор поля описи")
+            obj[key] = value
+        return obj
+
+    try:
+        m = json.loads(raw, object_pairs_hook=unique_fields)
+        if (not isinstance(m, dict) or m.get("format") != "B2S-DS-INTAKE-1" or
+                m.get("firmware") != "0.3.53" or
+                m.get("hardware_verdict") != "UNTESTED_BY_COLLECTOR" or
+                m.get("capture_status") not in ("CAPTURED", "PARTIAL") or
+                not isinstance(m.get("files"), list) or len(m["files"]) > 4000 or
+                not isinstance(m.get("issues"), list) or
+                not all(isinstance(x, str) for x in m["issues"]) or
+                type(m.get("receipts_included")) is not bool):
+            raise ValueError("неверная схема описи")
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        warn(INTAKE, "неверная опись сборщика")
+        return
+    if m["capture_status"] == "PARTIAL" or m["issues"]:
+        warn(INTAKE, "сборщик зафиксировал неполный сбор отчётов")
+
+    actual = set(files)
+    listed = set()
+    for entry in m["files"]:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if (not isinstance(name, str) or not name.isascii() or
+                not NAME.fullmatch(name.upper())):
+            warn(INTAKE, "некорректное имя в описи")
+            continue
+        key = name.upper()
+        if key in listed:
+            warn(key, "повтор имени в описи")
+            continue
+        listed.add(key)
+        if len(actual | listed) > 4000:
+            raise ValueError("Лимит — 4000 файлов отчётов с учётом описи.")
+        status = entry.get("status")
+        if status == "not_captured":
+            files.setdefault(key, None)
+            warn(key, "сборщик не смог прочитать файл")
+            if key in actual:
+                warn(key, "файл присутствует вопреки описи")
+            if m["capture_status"] == "CAPTURED":
+                warn(INTAKE, "статус CAPTURED противоречит пропуску файла")
+        elif status == "captured":
+            size, sha = entry.get("bytes"), entry.get("sha256")
+            if (type(size) is not int or not 0 <= size <= 32 * 1024 * 1024 or
+                    not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha)):
+                warn(key, "некорректный размер или SHA256 в описи")
+            data = files.setdefault(key, None)
+            if key not in actual:
+                warn(key, "файл из описи отсутствует")
+            elif data is not None and (len(data) != size or hashlib.sha256(data).hexdigest() != sha):
+                warn(key, "размер или SHA256 не совпадает с описью")
+        else:
+            files.setdefault(key, None)
+            warn(key, "неверный статус файла в описи")
+    for key in sorted(actual - listed):
+        warn(key, "файл отсутствует в описи")
+    if not listed and m["capture_status"] == "CAPTURED":
+        warn(INTAKE, "пустая опись со статусом CAPTURED")
+
+
 def collect(path):
     # Single directory only. Never extract archive paths or follow links.
     files, folders, faults = {}, set(), {}
     total = 0
+    intake_seen, intake_data, intake_folder = False, None, ""
+
+    def add_intake(name, size, opener):
+        nonlocal intake_seen, intake_data, intake_folder
+        if intake_seen:
+            faults[INTAKE] = "несколько описей сборщика"
+            intake_data = None
+            return
+        intake_seen = True
+        intake_folder = name.replace(chr(92), "/").rpartition("/")[0]
+        try:
+            if not 0 <= size <= INTAKE_LIMIT:
+                raise ValueError("размер описи")
+            with opener() as f:
+                data = f.read(INTAKE_LIMIT + 1)
+            if len(data) != size:
+                raise ValueError("длина описи")
+            intake_data = data
+        except (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, ValueError):
+            faults[INTAKE] = "не удалось прочитать опись сборщика"
+
     def add(name, size, opener):
         nonlocal total
         folder, _, leaf = name.replace(chr(92),"/").rpartition("/")
@@ -55,14 +150,27 @@ def collect(path):
             faults[key]="не удалось прочитать файл или проверить ZIP"
     if path.is_dir():
         for p in path.iterdir():
-            if p.is_file() and not p.is_symlink():
+            if p.name.lower() == INTAKE:
+                if p.is_file() and not p.is_symlink():
+                    add_intake(p.name, p.stat().st_size, lambda: p.open("rb"))
+                else:
+                    add_intake(p.name, -1, None)
+            elif p.is_file() and not p.is_symlink():
                 add(p.name,p.stat().st_size,lambda: p.open("rb"))
     else:
         with zipfile.ZipFile(path) as z:
             for item in z.infolist():
-                if not item.is_dir():
+                leaf = item.filename.replace(chr(92), "/").rstrip("/").rpartition("/")[2]
+                if leaf.lower() == INTAKE:
+                    add_intake(item.filename, -1 if item.is_dir() else item.file_size, lambda: z.open(item))
+                elif not item.is_dir():
                     add(item.filename,item.file_size,lambda: z.open(item))
-    if not files:
+    if intake_seen:
+        if folders and intake_folder not in folders:
+            faults[INTAKE] = "опись в другой папке архива"
+        elif intake_data is not None:
+            intake_faults(intake_data, files, faults)
+    if not files and not intake_seen:
         raise ValueError("Не найдены B353, R353, S353 или T353. Выберите папку с TXT версии 0.3.53 или ZIP.")
     return files,faults
 

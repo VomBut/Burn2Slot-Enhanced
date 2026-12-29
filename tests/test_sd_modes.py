@@ -85,7 +85,7 @@ def run(folder):
         # SD-13 fingerprints include corrupt and empty bytes, and explicitly
         # distinguish missing from unreadable. No writes to input archive.
         import hashlib
-        assert good["analyzer_revision"]=="QA-15"
+        assert good["analyzer_revision"]=="QA-19"
         assert set(good["manifest"])==set(src)
         for k,v in src.items():
             assert good["manifest"][k]==dict(status="read",bytes=len(v),crc32=crc(v),sha256=hashlib.sha256(v).hexdigest())
