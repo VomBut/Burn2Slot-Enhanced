@@ -1,23 +1,18 @@
 # Burn2Slot Enhanced — PROJECT_STATE
 
-Updated: 2026-12-29 · checkpoint-072 · GPL-3.0-or-later
+Updated: 2026-12-30 · checkpoint-080 · GPL-3.0-or-later
 
-## Current status
+## Current candidate
 
-- **Source candidate: v0.3.53 (QA-17 merged).** Exact cloud source ZIP SHA-256: `c93d9e4deb80218b6f3025253cd7447255484de9c2148521d74971fc5019c3ea`. The candidate source files in this branch correspond to this ZIP; repository coordination files and release assets are additional.
-- **Latest built NDS: v0.3.52**, with corresponding exact source ZIP in [releases](releases/README.md). v0.3.53 is NOT a rebuilt NDS.
-- v353 exact-source host validation: 6 mandatory host stages PASS (source and clean copies, runner tests, regression, SD, SAVE, source immutability). QA-17: 38/38 host scenarios, including final directory open/read/close faults and protected previous S report.
-- ARM/GBA builds, static NDS checks and SDK audit for v353: **BLOCKED**, pinned SDK was removed during cloud environment cleanup. No physical DS claim.
-- Latest historical physical write baseline: v0.3.15, on one known backed-up test cartridge. Later hardware diagnostic observations do not validate v353.
+- v0.3.53 QA-19, experimental, HOST_ARM_PASS_DS_BLOCKED. Exact source commit [ca547d1](https://github.com/VomBut/Burn2Slot-Enhanced/commit/ca547d1fcaff2a61f97d1fa5599361c90941d49f) in [PR #12](https://github.com/VomBut/Burn2Slot-Enhanced/pull/12), 236/236 source files matched the verified ZIP. Source, NDS, read-only DS packet, public evidence and hashes: [releases](releases/README.md).
+- Fresh INT-02 full release check: 19/19 PASS (host regression, ARM/GBA, artifact/static/SDK and independent build checks); QA-19 only modifies PC analyzer/tests; NDS/GBA identical to BUILD-03. Actual DS/microSD, ROM readback, cold boot and in-game SAVE remain BLOCKED. Latest historical physical write baseline v0.3.15 on one known cartridge; not transferable to this version.
+- QA-19 corrects omitted/unreadable latest report tracking in collector manifests; PARTIAL/mismatching evidence cannot pass two-mode comparison. Does not establish physical loss cause. QA-17 first TXT failure remains visible; explicit Y after failure exports independently verified B/R without repeating cartridge commands. Existing write gates remain unchanged.
 
-## QA-17
+## Integration and parallel work
 
-After an automatic TXT failure, Y exports a separate B/R copy without repeating cartridge commands, picker, NOR/SAVE, ROM write/readback or SD series. The first result remains FAIL in the report and UI; the new receipt is verified independently. B returns, START exits. A second failure can be retried unless previous S integrity has failed. A successful copy blocks a redundant repeat. Existing diagnostic and write gates are unchanged.
+- Canonical [Issues queue #3](https://github.com/VomBut/Burn2Slot-Enhanced/issues/3); read latest comments and linked PRs before choosing tasks. Main integration [draft PR #2](https://github.com/VomBut/Burn2Slot-Enhanced/pull/2) has not been merged. Protected master still holds the older published baseline. Do not use it as the latest candidate source while integration is pending.
+- [TEAM-01 PR #9](https://github.com/VomBut/Burn2Slot-Enhanced/pull/9): collaboration instructions in review. [SAVE-02 PR #10](https://github.com/VomBut/Burn2Slot-Enhanced/pull/10): contributor work in review, not integrated. [QA-19 PR #12](https://github.com/VomBut/Burn2Slot-Enhanced/pull/12): review. BUILD-03 and QA-18 reports in Issues #4 and #7.
+- [DOC-01 #5](https://github.com/VomBut/Burn2Slot-Enhanced/issues/5) is the next independent task if still free; verify live claims. [DS-01 #8](https://github.com/VomBut/Burn2Slot-Enhanced/issues/8) awaits real hardware; use QA-19 packet in releases. One SD session for normal/bypass read-only A/Y, photos and one archive. Stop at first warning. DS-02/destructive checks require separate consent for known backed-up cartridge.
+- Team onboarding: [CHATGPT_PROJECT_INSTRUCTIONS_RU.md](CHATGPT_PROJECT_INSTRUCTIONS_RU.md). Read AGENTS.md, WORK_PLAN.md and CONTRIBUTING.md from the applicable branch or TEAM-01 PR while pending. Separate work branch/issue/PR; owner alone accepts integration. No direct push to master, history rewriting, paid services, or fabricated test results.
 
-## Next
-
-1. **BUILD-03:** restore pinned SDK (see [BUILD_REPRO](docs/BUILD_REPRO.md)), run the full INT-02 release check using clean copies, and publish v353 NDS only after fresh ARM/GBA/artifact/audit/reproducibility checks pass. No paid API/credits.
-2. **DS-01:** in one operator session with the latest verified packet, read-only A/Y in normal SD cache mode and then bypass, photos and one archive. Stop on first warning. No destructive hardware check without separate consent for a known backed-up test cartridge.
-3. **QA-18:** audit next issues only after BUILD-03. Preserve original repo history, write gates, vendor/DB and license; keep autonomous work on feature branches with PR review.
-
-Prior checkpoints and plan are retained in Git history. See [AGENTS](AGENTS.md), [WORK_PLAN](WORK_PLAN.md), and [README](README.md).
+Prior checkpoints retained in Git history.
