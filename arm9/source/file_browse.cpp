@@ -75,43 +75,45 @@ bool dirEntryPredicate (const DirEntry& lhs, const DirEntry& rhs) {
 	return strcasecmp(lhs.name.c_str(), rhs.name.c_str()) < 0;
 }
 
-void getDirectoryContents (vector<DirEntry>& dirContents, const vector<string> extensionList) {
-	struct stat st;
+// A directory scan is usable only after a normal EOF and successful close.
+// Keep the first failure code across cleanup; never publish partial entries.
+static int getDirectoryContents (vector<DirEntry>& dirContents, const vector<string>& extensionList) {
+    struct stat st;
+    dirContents.clear();
 
-	dirContents.clear();
+    errno = 0;
+    DIR *pdir = opendir(".");
+    if (!pdir) return errno ? errno : EIO;
 
-	DIR *pdir = opendir (".");
+    int error = 0;
+    while (true) {
+        errno = 0; // EOF must not inherit errno from a previous stat.
+        struct dirent* pent = readdir(pdir);
+        if (!pent) {
+            error = errno;
+            break;
+        }
 
-	if (pdir == NULL) {
-		iprintf (tr("Не удалось открыть папку.\n","Could not open folder.\n"));
-	} else {
+        // Preserve the existing per-entry filtering semantics. The directory
+        // stream failures are distinct from an individual entry's stat result.
+        if (stat(pent->d_name, &st) != 0) continue;
+        DirEntry dirEntry;
+        dirEntry.name = pent->d_name;
+        dirEntry.isDirectory = S_ISDIR(st.st_mode);
+        dirEntry.bytes = st.st_size>0 && uint64_t(st.st_size)<=0xffffffffu ? uint32_t(st.st_size) : 0;
+        if (dirEntry.name.compare(".") != 0 && (dirEntry.isDirectory || nameEndsWith(dirEntry.name, extensionList))) {
+            dirContents.push_back(dirEntry);
+        }
+    }
 
-		while(true) {
-			DirEntry dirEntry;
-
-			struct dirent* pent = readdir(pdir);
-			if(pent == NULL) break;
-
-			if (stat(pent->d_name, &st) != 0) continue;
-			dirEntry.name = pent->d_name;
-			dirEntry.isDirectory = S_ISDIR(st.st_mode);
-            dirEntry.bytes = st.st_size>0 && uint64_t(st.st_size)<=0xffffffffu ? uint32_t(st.st_size) : 0;
-
-			if (dirEntry.name.compare(".") != 0 && (dirEntry.isDirectory || nameEndsWith(dirEntry.name, extensionList))) {
-				dirContents.push_back (dirEntry);
-			}
-
-		}
-
-		closedir(pdir);
-	}
-
-	sort(dirContents.begin(), dirContents.end(), dirEntryPredicate);
-}
-
-void getDirectoryContents (vector<DirEntry>& dirContents) {
-	vector<string> extensionList;
-	getDirectoryContents (dirContents, extensionList);
+    errno = 0;
+    if (closedir(pdir) != 0 && !error) error = errno ? errno : EIO;
+    if (error) {
+        dirContents.clear();
+        return error;
+    }
+    sort(dirContents.begin(), dirContents.end(), dirEntryPredicate);
+    return 0;
 }
 
 void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow, uint32_t capacity, bool tentative, bool autoWrite) {
@@ -162,8 +164,11 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow, u
 
 // A failed directory change invalidates the current selection. Do not
 // reuse a listing of the old directory or accept a subsequent L+A.
-static string cancelDirectoryError(int error) {
-    iprintf(tr("\x1b[2JОшибка смены папки.\nSD errno: %d\nВыбор отменён.\n\nB/START: назад\nSELECT: экран",
+static string cancelDirectoryError(int error, bool listing=false) {
+    if(listing){
+        iprintf(tr("\x1b[2JОшибка чтения папки.\nSD errno: %d\nВыбор отменён.\n\nB/START: назад\nSELECT: экран",
+                   "\x1b[2JFolder read failed.\nSD errno: %d\nSelection cancelled.\n\nB/START: back\nSELECT: screen"),error);
+    }else iprintf(tr("\x1b[2JОшибка смены папки.\nSD errno: %d\nВыбор отменён.\n\nB/START: назад\nSELECT: экран",
                "\x1b[2JFolder change failed.\nSD errno: %d\nSelection cancelled.\n\nB/START: back\nSELECT: screen"),error);
     // Wait for a fresh exit key, not a repeat of the key that failed.
     while(pmMainLoop()){
@@ -184,7 +189,7 @@ string browseForFile (const vector<string>& extensionList, uint32_t capacity, bo
 	int fileOffset = 0;
 	vector<DirEntry> dirContents;
 
-	getDirectoryContents (dirContents, extensionList);
+	if(int error=getDirectoryContents(dirContents,extensionList))return cancelDirectoryError(error,true);
 	showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
 
 	while (true) {
@@ -234,7 +239,7 @@ string browseForFile (const vector<string>& extensionList, uint32_t capacity, bo
 				iprintf(tr("Открываю папку\n","Opening folder\n"));
 				// Enter selected directory
 				if(chdir(entry->name.c_str())!=0)return cancelDirectoryError(errno);
-				getDirectoryContents (dirContents, extensionList);
+				if(int error=getDirectoryContents(dirContents,extensionList))return cancelDirectoryError(error,true);
 				screenOffset = 0;
 				fileOffset = 0;
 				showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
@@ -253,7 +258,7 @@ string browseForFile (const vector<string>& extensionList, uint32_t capacity, bo
 		if (pressed & KEY_B) {
 			// Go up a directory
 			if(chdir("..")!=0)return cancelDirectoryError(errno);
-			getDirectoryContents (dirContents, extensionList);
+			if(int error=getDirectoryContents(dirContents,extensionList))return cancelDirectoryError(error,true);
 			screenOffset = 0;
 			fileOffset = 0;
 			showDirectoryContents (dirContents, screenOffset, capacity, tentative, autoWrite);
