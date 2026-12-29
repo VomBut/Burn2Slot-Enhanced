@@ -1,27 +1,12 @@
-# Burn2Slot Enhanced — PROJECT_STATE
+# Burn2Slot Enhanced · checkpoint-081 · 2026-12-30
 
-Updated: 2026-12-29 · checkpoint-077 · GPL-3.0-or-later
+## v0.3.53 QA-20 integration
 
-## Current status
+[Integration PR #2](https://github.com/VomBut/Burn2Slot-Enhanced/pull/2) tracks acceptance into master. Check its live status before branching. After merge start from the current master SHA. [Queue](https://github.com/VomBut/Burn2Slot-Enhanced/issues) · [Contributing](CONTRIBUTING.md) · [Plan](WORK_PLAN.md) · [AI instructions](CHATGPT_PROJECT_INSTRUCTIONS_RU.md).
 
-- **Source candidate: v0.3.53 (QA-17 merged).** Exact cloud source ZIP SHA-256: `c93d9e4deb80218b6f3025253cd7447255484de9c2148521d74971fc5019c3ea`. The candidate source files in this branch correspond to this ZIP; repository coordination files and release assets are additional.
-- **Latest built NDS: v0.3.52**, with corresponding exact source ZIP in [releases](releases/README.md). v0.3.53 is NOT a rebuilt NDS.
-- v353 exact-source host validation: 6 mandatory host stages PASS (source and clean copies, runner tests, regression, SD, SAVE, source immutability). QA-17: 38/38 host scenarios, including final directory open/read/close faults and protected previous S report.
-- ARM/GBA builds, static NDS checks and SDK audit for v353: **BLOCKED**, pinned SDK was removed during cloud environment cleanup. No physical DS claim.
-- Latest historical physical write baseline: v0.3.15, on one known backed-up test cartridge. Later hardware diagnostic observations do not validate v353.
-
-## QA-17
-
-After an automatic TXT failure, Y exports a separate B/R copy without repeating cartridge commands, picker, NOR/SAVE, ROM write/readback or SD series. The first result remains FAIL in the report and UI; the new receipt is verified independently. B returns, START exits. A second failure can be retried unless previous S integrity has failed. A successful copy blocks a redundant repeat. Existing diagnostic and write gates are unchanged.
-
-## Coordination
-
-[Task queue](https://github.com/VomBut/Burn2Slot-Enhanced/issues) · [Start here](CONTRIBUTING.md) · [Roadmap](WORK_PLAN.md). Candidate baseline [PR #2](https://github.com/VomBut/Burn2Slot-Enhanced/pull/2), commit `0c94c57258a8f9da7cf028d0481db0483b156a8b`. The old master snapshot predates this candidate. Default branch updates require an owner merge through a PR. No second reviewer required. Keep release checks separate from collaboration edits.
-
-## Next
-
-1. **BUILD-03:** restore pinned SDK (see [BUILD_REPRO](docs/BUILD_REPRO.md)), run the full INT-02 release check using clean copies, and publish v353 NDS only after fresh ARM/GBA/artifact/audit/reproducibility checks pass. No paid API/credits.
-2. **DS-01:** in one operator session with the latest verified packet, read-only A/Y in normal SD cache mode and then bypass, photos and one archive. Stop on first warning. No destructive hardware check without separate consent for a known backed-up test cartridge.
-3. **QA-18:** audit next issues only after BUILD-03. Preserve original repo history, write gates, vendor/DB and license; keep autonomous work on feature branches with PR review.
-
-Prior checkpoints and plan are retained in Git history. See [AGENTS](AGENTS.md), [WORK_PLAN](WORK_PLAN.md), and [README](README.md).
+- Source snapshot [addd688](https://github.com/VomBut/Burn2Slot-Enhanced/commit/addd688f3c84afeaa80163cfc92cd4a6f1b58cb0) includes #12/#19 (QA-19), #10 and #15 (SAVE and TXT guides), and #18 (picker cancels on failed chdir). #9 provides team guidance. All 236 packaged source blobs matched. Remaining paths are repository documentation, templates and earlier artifacts.
+- QA-17 retains initial TXT failure on Y retry. QA-19 accounts for missing reports in intake manifests. Neither proves what caused physical last-file loss.
+- Fresh QA-20 integration run passed 72 failure and 42 existing picker cases, full INT-02 19/19 including host, ARM/GBA, artifact checks, SD-10 and two identical NDS builds. Experimental only. SHA-256 of the tested private source ZIP is 30cce7b92a75ac24424c5ae795c219545347464274fd5b6e7f0e4275287247f2. Test NDS SHA-256 is 0858532b11b75b9597a615d09815c7c3638b79dc2a773e10d6e3ce97ea82dca3.
+- [Published DS-01 packet](releases/README.md) remains QA-19. Physical DS, microSD, independent readback, cold start and in-game SAVE are BLOCKED. Use #8 for one read-only normal/bypass A/Y session. Stop at first warning. Any destructive test requires separate consent on a known backed-up cart.
+- BUILD-04 #16 reproduced CI-01 NDS from the QA-19 source by mapping the SDK macro path to /opt/devkitpro. Build recipes unchanged. CI #14 is separate and requires review.
+- Before each integration inspect current PR heads, announce scope to owner, verify the combined tree and report the actual master SHA afterward. Owner controls acceptance. Preserve GPL-3.0-or-later, upstream notices and write gates.
