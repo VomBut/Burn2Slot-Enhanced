@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <dirent.h>
 using namespace b2se;
 namespace fs=std::filesystem;
 enum class Fault {None,Short,Interrupt,Zero,NoSpace,Sync,Close,Damage,EarlyEnd,CloseRead};
@@ -49,6 +50,154 @@ int __wrap_close(int fd){
     return r;
 }
 }
+#include <fcntl.h>
+#include <cstdarg>
+#include <map>
+static std::string racePath;
+extern "C" int __real_open(const char*,int,...);
+extern "C" int __wrap_open(const char* path,int flags,...){
+    if(!(flags&O_CREAT))return __real_open(path,flags);
+    va_list args;
+    va_start(args,flags);
+    int mode=va_arg(args,int);
+    va_end(args);
+    if(racePath==path){
+        racePath.clear();
+        int fd=__real_open(path,O_WRONLY|O_CREAT|O_EXCL,0600);
+        assert(fd>=0&&__real_write(fd,"other",5)==5&&__real_close(fd)==0);
+    }
+    return __real_open(path,flags,mode);
+}
+static std::string readFile(const std::string& path){
+    std::ifstream f(path,std::ios::binary);
+    assert(f);
+    return {std::istreambuf_iterator<char>(f),{}};
+}
+static unsigned calls;
+static int injected;
+static bool refuse(const char*,const std::string&,const char** stage,int* error){
+    *stage="injected";
+    *error=++calls==1?EEXIST:injected;
+    return false;
+}
+enum class DirFault {None,Open,Read,Close};
+static DirFault dirFault=DirFault::None;
+static unsigned dirOpens,dirReads,dirCloses,storeCalls;
+extern "C" {
+DIR* __real_opendir(const char*);
+dirent* __real_readdir(DIR*);
+int __real_closedir(DIR*);
+DIR* __wrap_opendir(const char* p){
+    ++dirOpens;
+    if(dirFault==DirFault::Open){errno=EACCES;return nullptr;}
+    return __real_opendir(p);
+}
+dirent* __wrap_readdir(DIR* d){
+    ++dirReads;
+    if(dirFault==DirFault::Read&&dirReads==3){errno=EIO;return nullptr;}
+    return __real_readdir(d);
+}
+int __wrap_closedir(DIR* d){
+    ++dirCloses;int rc=__real_closedir(d);
+    if(dirFault==DirFault::Close){errno=EIO;return -1;}
+    return rc;
+}
+}
+static bool countedStore(const char* p,const std::string& b,const char** stage,int* error){
+    ++storeCalls;return storeTxt(p,b,stage,error);
+}
+
+static void pairs(const std::string& dir,const std::string& body){
+    fs::create_directory(dir);
+    std::map<std::string,std::string> old={
+        {"B3530000.TXT",body+"old\nREPORT_END\n"},{"B3530001.TXT","cut"},
+        {"B3530002.TMP",std::string("a\0b",3)},{"R3530003.TXT","old copy"},
+        {"R3530004.TMP","busy"},{"S3539999.TXT",body}};
+    for(auto& [name,value]:old)std::ofstream(dir+name,std::ios::binary)<<value;
+    auto intact=[&](){
+        for(auto& [name,value]:old)assert(readFile(dir+name)==value);
+        size_t count=0;
+        for(auto& entry:fs::directory_iterator(dir)){assert(entry.is_regular_file());++count;}
+        assert(count==old.size());
+    };
+    Receipt r;
+    racePath=dir+"B3530005.TXT";
+    assert(writeNumbered(dir,body,r));
+    assert(r.name=="B3530006.TXT"&&r.attempts==1&&!r.firstError&&!r.error);
+    old["B3530005.TXT"]="other";
+    old["B3530006.TXT"]=old["R3530006.TXT"]=body;
+    intact();
+    racePath=dir+"R3530007.TXT";
+    assert(!writeNumbered(dir,body,r)&&r.error==EEXIST&&r.attempts==1);
+    assert(!strcmp(r.stage,"backup R353"));
+    old["B3530007.TXT"]=body;
+    old["R3530007.TXT"]="other";
+    intact();
+    assert(!writeSuiteReport(dir,body,r)&&!r.attempts&&r.error==EEXIST);
+    assert(!strcmp(r.stage,"no free name"));
+    intact();
+    for(int error:{EIO,ENOSPC,EROFS}){
+        calls=0;injected=error;
+        assert(!writeNumbered(dir,body,r,refuse));
+        assert(r.firstError==error&&r.error==error&&r.attempts==(error==EIO?2:1));
+        assert(calls==1u+r.attempts);
+        intact();
+    }
+}
+static void qa16(const std::string& root,const std::string& body){
+    unsigned cases=0,bad=0;
+    auto check=[&](const char* label,std::map<std::string,std::string> old,int next,DirFault fail=DirFault::None){
+        const auto path=root+"qa16-"+std::to_string(cases)+"/";
+        fs::create_directory(path);
+        for(const auto& [name,data]:old)std::ofstream(path+name,std::ios::binary)<<data;
+        dirOpens=dirReads=dirCloses=storeCalls=0;
+        dirFault=fail;
+        Receipt r;
+        bool saved=writeNumbered(path,body,r,countedStore);
+        dirFault=DirFault::None;
+        auto expected=old;
+        bool ok=false;
+        if(next>=0){
+            char name[24];snprintf(name,sizeof name,"B353%04d.TXT",next);
+            ok=saved&&r.name==name&&r.attempts==1&&storeCalls==2&&!r.error&&dirOpens==1&&dirCloses==1;
+            expected[name]=body;name[0]='R';expected[name]=body;
+        }else if(fail!=DirFault::None){
+            ok=!saved&&!r.attempts&&!storeCalls&&r.name.empty()&&!strcmp(r.stage,"report directory")&&
+                r.error==(fail==DirFault::Open?EACCES:EIO)&&dirOpens==1&&dirCloses==(fail==DirFault::Open?0u:1u);
+        }else{
+            ok=!saved&&!r.attempts&&!storeCalls&&r.error==EEXIST&&!strcmp(r.stage,"no free name")&&dirOpens==1&&dirCloses==1;
+        }
+        std::map<std::string,std::string> actual;
+        for(const auto& e:fs::directory_iterator(path))
+            actual[e.path().filename().string()]=readFile(e.path().string());
+        ok=ok&&actual==expected;
+        printf("QA-16 %s: %s (name=%s, attempts=%u, store=%u, scan=%u/%u/%u, err=%d)\n",
+               label,ok?"OK":"BUG",r.name.c_str(),r.attempts,storeCalls,dirOpens,dirReads,dirCloses,r.error);
+        ++cases;if(!ok)++bad;
+    };
+    check("empty",{},0);
+    check("higher B TXT",{{"B3530007.TXT","older"}},8);
+    check("higher R TXT",{{"R3530009.TXT","older"}},10);
+    check("higher B TMP",{{"B3530020.TMP","pending"}},21);
+    check("higher R TMP",{{"R3530008.TMP","pending"}},9);
+    check("lowercase reservations",{{"b3530012.tmp","pending"},{"r3530015.txt","older"}},16);
+    check("missing low pair",{{"B3530002.TXT","old"},{"R3530002.TXT","old"},{"B3530004.TXT","new"},{"R3530004.TXT","new"}},5);
+    check("partial/empty highest",{{"B3530010.TXT",""},{"R3530005.TXT","cut"}},11);
+    check("foreign names ignored",{{"S3539999.TXT","a"},{"T3539999.TMP","t"},{"B3509999.TXT","foreign"},
+          {"B3539999.BAK","bak"},{"R35399Z9.TXT","bad"},{"B35312345.TXT","long"}},0);
+    check("last available",{{"R3539998.TMP","pending"}},9999);
+    check("B exhaustion",{{"B3539999.TXT","full"}},-1);
+    check("R exhaustion",{{"R3539999.TXT","full"}},-1);
+    check("B TMP exhaustion",{{"B3539999.TMP","pending"}},-1);
+    check("R TMP exhaustion",{{"R3539999.TMP","pending"}},-1);
+    const std::map<std::string,std::string> reserved={{"B3530008.TXT","earlier"},{"R3530009.TMP","pending"}};
+    check("directory open fault",reserved,-1,DirFault::Open);
+    check("directory partial read fault",reserved,-1,DirFault::Read);
+    check("directory close fault",reserved,-1,DirFault::Close);
+    printf("QA-16 B/R: %u cases; %u unexpected results\n",cases,bad);
+    assert(!bad);
+}
+
 int main(){
     char root[]="/tmp/b2s-fault-XXXXXX";assert(mkdtemp(root));
     std::string dir=std::string(root)+"/",body=std::string(3017,'Z')+"\nREPORT_END\n";
@@ -69,8 +218,10 @@ int main(){
     Receipt receipt;
     fault=Fault::Zero;assert(!writeSuiteReport(dir,body,receipt));fault=Fault::None;
     assert(receipt.attempts==2&&receipt.error==EIO&&receipt.firstError==EIO);
-    assert(fs::file_size(dir+"S3180000.TXT")==0&&fs::file_size(dir+"S3180001.TXT")==0);
-    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3180002.TXT");
+    assert(fs::file_size(dir+"S3530000.TXT")==0&&fs::file_size(dir+"S3530001.TXT")==0);
+    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S3530002.TXT");
+    pairs(dir+"pairs/",body);
+    qa16(dir,body);
     fs::remove_all(root);
-    puts("PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, no overwrites");
+    puts("PASS TXT storage: short I/O, EINTR, zero write, partial ENOSPC, fsync, both closes, damaged/short readback, retry bound, paired reservations, late collisions, exhausted numbering, no overwrites");
 }

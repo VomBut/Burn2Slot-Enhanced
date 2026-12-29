@@ -134,7 +134,7 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow, u
 	// Print line of dashes
 	if(autoWrite){
         iprintf(tr("A: папка  B: вверх  START: выход","A: folder  B: up  START: cancel"));
-        iprintf("\x1b[15;0H%s",tr("Тестовый NOR + SRAM/FRAM\nROM и SAVE будут стёрты!\nКопии сделаны, согласен\nL + A на файле: начать","Known test NOR + SRAM/FRAM\nROM and SAVE will be erased!\nBackups made, I agree\nL + A on file: start"));
+        iprintf("\x1b[15;0H%s",tr("Тестовый NOR, SRAM если нужен\nROM и SAVE могут быть стёрты!\nКопии сделаны, согласен\nL + A на файле: начать","Test NOR, SRAM if required\nROM/SAVE may be erased!\nBackups made, I agree\nL + A on file: start"));
     }else iprintf (tr("A: выбрать B: вверх START:назад","A: select B: up START: back"));
 
 	// Print directory listing

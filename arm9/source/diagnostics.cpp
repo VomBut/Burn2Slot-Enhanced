@@ -147,9 +147,9 @@ bool loadProfiles(FILE* fp,ExternalProfiles& result){
     if(ferror(fp))return false;
     result.swap(parsed);return true;
 }
-Cart inspect(Bus& b,bool commands,const ExternalProfiles* extra){
+Cart inspect(Bus& b,bool commands,const ExternalProfiles* extra,bool sampleSave){
     Cart c;uint8_t hdr[0xc0];for(unsigned i=0;i<sizeof(hdr);++i)hdr[i]=byteRom(b,i);c.headerOk=validHeader(hdr,sizeof(hdr));
-    c.mirrorHint=mirror(b);passiveSave(b,c);
+    c.mirrorHint=mirror(b);if(sampleSave)passiveSave(b,c);
     if(!commands)return c;
     c.commanded=true; uint16_t before[128];snapshot(b,before,countof(before));
     // CFI query commands are not erase/program commands. Still only for explicitly selected NOR carts.
@@ -239,19 +239,24 @@ static SaveInfo dbSave(const GameEntry& g){
     if(g.type>=countof(types))return {};
     return makeSave(types[g.type],g.saveBytes,"CRC32+length database");
 }
-RomInfo analyzeRom(FILE* fp,Progress cb,const char* phase){
-    RomInfo r;if(!fp||fseek(fp,0,SEEK_END))return r;long size=ftell(fp);
+RomInfo analyzeRom(FILE* fp,Progress cb,const char* phase,WriteStop* stop){
+    RomInfo r;if(!fp||ferror(fp)||fseek(fp,0,SEEK_END))return r;long size=ftell(fp);
     if(size<0xc0||size>long(MaxRom)||fseek(fp,0,SEEK_SET))return r;
-    r.bytes=uint32_t(size);uint8_t hdr[0xc0];if(fread(hdr,1,sizeof(hdr),fp)!=sizeof(hdr))return r;
+    r.bytes=uint32_t(size);uint8_t hdr[0xc0];if(fread(hdr,1,sizeof(hdr),fp)!=sizeof(hdr)||ferror(fp))return r;
     r.headerOk=validHeader(hdr,sizeof(hdr));if(!r.headerOk)return r;
     for(int i=0;i<12;++i)r.title[i]=(hdr[0xa0+i]>=32&&hdr[0xa0+i]<=126)?char(hdr[0xa0+i]):' ';
-    rewind(fp);uint32_t crc=0xffffffffu;unsigned flags=0;
+    // Do not classify bytes from a stream whose second seek failed.
+    if(fseek(fp,0,SEEK_SET))return r;
+    uint32_t crc=0xffffffffu;unsigned flags=0;
     struct Mark {const char* text;unsigned bit;size_t len;};
     const Mark marks[]={{"SRAM_V",1,6},{"SRAM_F_V",1,8},{"EEPROM_V",2,8},{"FLASH_V",4,7},{"FLASH512_V",4,10},{"FLASH1M_V",8,9},{"AGB_8MDACS_DL_V",16,15},{"SIIRTC_V",32,8}};
     const size_t tail=24, chunk=16384;std::vector<uint8_t> buf(chunk+tail);size_t carry=0;uint32_t read=0;
     if(cb)cb(phase,0,r.bytes);
     while(read<r.bytes){
-        size_t want=std::min<size_t>(chunk,r.bytes-read), got=fread(buf.data()+carry,1,want,fp);if(got!=want)return r;
+        if(stopWrite(stop))return {};
+        size_t want=std::min<size_t>(chunk,r.bytes-read), got=fread(buf.data()+carry,1,want,fp);if(got!=want||ferror(fp))return r;
+        // Header/title and SAVE classification must describe the same scanned bytes.
+        if(!read&&(got<sizeof(hdr)||memcmp(hdr,buf.data()+carry,sizeof(hdr)))){r.headerOk=false;return r;}
         crc=crc32Update(crc,buf.data()+carry,got);read+=got;
         size_t n=carry+got;
         for(size_t i=0;i<n;++i){if(buf[i]!='S'&&buf[i]!='E'&&buf[i]!='F'&&buf[i]!='A')continue;
@@ -260,6 +265,10 @@ RomInfo analyzeRom(FILE* fp,Progress cb,const char* phase){
         carry=std::min(tail,n);memmove(buf.data(),buf.data()+n-carry,carry);
         if(cb)cb(phase,read,r.bytes);
     }
+    // A completion callback may cancel or the source may have grown. A
+    // successful CRC of a prefix is not a successful scan of the whole file.
+    if(stopWrite(stop))return {};
+    if(fgetc(fp)!=EOF||ferror(fp))return r;
     r.crc=crc^0xffffffffu;r.ok=true;r.rtcHint=(flags&32)!=0;
     auto it=std::lower_bound(games,games+countof(games),r.crc,[](const GameEntry& e,uint32_t value){return e.crc<value;});
     for(;it!=games+countof(games)&&it->crc==r.crc;++it)if(it->bytes==r.bytes){r.save=dbSave(*it);r.exactDb=true;return r;}
@@ -276,11 +285,11 @@ Fit compatibility(const Cart& c,const RomInfo& r){
     if(!r.ok||!r.headerOk)return Fit::Invalid;
     if(c.romLimit&&r.bytes>c.romLimit&&!c.capacityUncertain)return Fit::TooLarge;
     if(!c.romLimit||r.bytes>c.romLimit||c.capacityUncertain||!c.restored||!c.romTest.passed)return Fit::Unknown;
-    if(r.save.type==SaveType::None)return Fit::Compatible;
+    if(r.save.type==SaveType::None)return knownSaveSize(r.save)?Fit::Compatible:Fit::Unknown;
     if(!c.save.tested||r.save.type==SaveType::Unknown||r.save.type==SaveType::EepromUnknown||r.save.type==SaveType::Batteryless)return Fit::Unknown;
     if(c.save.bytes<r.save.bytes)return Fit::SaveTooSmall;
     if(c.save.type!=r.save.type)return Fit::NeedsPatch;
-    return Fit::Compatible;
+    return knownSaveSize(c.save)&&knownSaveSize(r.save)?Fit::Compatible:Fit::Unknown;
 }
 static void appendFormat(std::string& s,const char* fmt,...){
     va_list a;va_start(a,fmt);va_list copy;va_copy(copy,a);
@@ -288,9 +297,9 @@ static void appendFormat(std::string& s,const char* fmt,...){
     if(len>=0){std::vector<char> buf(size_t(len)+1);vsnprintf(buf.data(),buf.size(),fmt,copy);s.append(buf.data(),size_t(len));}
     va_end(copy);
 }
-std::string formatReport(const Cart& c,const RomInfo* r){
+std::string formatReport(const Cart& c,const RomInfo* r,const char* copyInitial){
     std::string result;
-    appendFormat(result,"Burn2Slot Enhanced v0.3.18 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
+    appendFormat(result,"Burn2Slot Enhanced v0.3.53 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
       c.commanded,c.restored,c.headerOk,(unsigned long)c.mirrorHint,c.cfi.valid,(unsigned long)c.cfi.bytes,c.cfi.commandSet,c.cfi.encoding,c.cfi.stride,(unsigned long)c.cfi.bufferBytes);
     for(unsigned i=0;i<c.cfi.count;++i)appendFormat(result,"CFI_region_%u=%lu x %lu\n",i,(unsigned long)c.cfi.regions[i].count,(unsigned long)c.cfi.regions[i].bytes);
     appendFormat(result,"ID_match=%d\nJEDEC_raw=%04X:%04X:%04X:%04X\nprofile_matches=%u\nprofiles=%s\nprofile_min=%lu\nprofile_max=%lu\nROM_limit=%lu\ncapacity_uncertain=%d\nspecial=%d\nSAVE_hint=%s\nSAVE_type=%s\nSAVE_bytes=%lu\nSAVE_tested=%d\nSAVE_source=%s\nSAVE_raw_id=%04X\n",
@@ -306,13 +315,28 @@ std::string formatReport(const Cart& c,const RomInfo* r){
     appendFormat(result,"CLOCK_ok=%d\nCLOCK_sample_ms=%lu\nNOR_marker_base_word=%lu\nNOR_first_pass_skipped=%lu\n",
         c.clockOk,(unsigned long)c.clockSampleMs,(unsigned long)c.norMarkerBaseWord,(unsigned long)c.norFirstPassSkipped);
     appendFormat(result,"NOR_disjoint_markers=%d\nNOR_second_pass_no_erase=%lu\n",c.norDisjointMarkers,(unsigned long)c.norSecondPassNoErase);
+    appendFormat(result,"SD_cache_mode=%s\n",c.sdCacheBypass?"bypass":"default");
     const auto& session=c.session;
     appendFormat(result,"SESSION_mode=%s\nSESSION_SD_attempted=%d\nSESSION_SD_passed=%d\nSESSION_SD_created=%u\nSESSION_SD_rechecked=%u\nSESSION_SD_ms=%lu\nSESSION_SD_last=%s\nSESSION_SD_stage=%s\nSESSION_SD_error=%d\n",
         session.mode,session.sdAttempted,session.sdPassed,session.sdCreated,session.sdVerified,
         (unsigned long)session.sdMs,session.sdFile.c_str(),session.sdStage,session.sdError);
+    appendFormat(result,"SESSION_SOURCE_CLOSE=%s\nSESSION_SOURCE_CLOSE_errno=%d\n",
+        session.sourceCloseAttempted?(session.sourceCloseError?"FAIL":"PASS"):"SKIP",session.sourceCloseError);
+    if(!strcmp(session.mode,"manual_write"))
+        appendFormat(result,"MANUAL_ROM_result=%s\nMANUAL_result=%s\nMANUAL_stop=%d\n",
+            session.manualRomResult,session.manualResult,session.manualStop);
+    const auto& init=session.saveInit;
+    appendFormat(result,"SAVE_INIT_result=%s\nSAVE_INIT_stop=%d\n",
+        init.attempted?(init.passed?"PASS":init.cancelled?"CANCELLED":"FAIL"):"SKIP",init.stopRequested);
+    if(init.attempted&&(c.save.type==SaveType::Eeprom4K||c.save.type==SaveType::Eeprom64K))
+        appendFormat(result,"EEPROM_INIT_written_bytes=%lu\nEEPROM_INIT_verified_bytes=%lu\n",
+            (unsigned long)init.writtenBytes,(unsigned long)init.verifiedBytes);
     // Report describes states BEFORE its own save; receipt is only available
     // after successful sync/close/reopen. Never claim that in advance.
     result+=session.stages;
+    // Explicit SaveReport re-export: retain the first attempt, never claim
+    // that this new file has been stored before its receipt exists.
+    if(copyInitial)appendFormat(result,"REPORT_export=copy\nREPORT_initial=%s\n",copyInitial);
     if(!strcmp(session.mode,"review")){
         appendFormat(result,"PREVIOUS_report=%s\nPREVIOUS_valid=%d\nPREVIOUS_rom_bytes=%lu\nPREVIOUS_rom_crc=%08lX\nPREVIOUS_source_matches=%d\n",
             session.priorName.c_str(),session.priorValid,(unsigned long)session.priorBytes,
@@ -325,6 +349,11 @@ std::string formatReport(const Cart& c,const RomInfo* r){
         for(unsigned i=0;i<9;++i)appendFormat(result,"AUTO_%s_ms=%lu\n",labels[i],(unsigned long)m.stageMs[i]);
         appendFormat(result,"AUTO_before_report_ms=%lu\nERASE_verified_count=%lu\nERASE_verified_ms=%lu\nERASE_verified_KiBs=%lu\n",
             (unsigned long)m.runMs,(unsigned long)m.erases,(unsigned long)m.eraseMs,(unsigned long)rateKiB(m.eraseBytes,m.eraseMs));
+        const auto& prep=m.prep;
+        if(strcmp(prep.status,"not started"))
+            appendFormat(result,"NOR_PREP_status=%s\nNOR_PREP_total_ms=%lu\nNOR_PREP_erase_ms=%lu\nNOR_PREP_blank_ms=%lu\nNOR_PREP_mark_ms=%lu\nNOR_PREP_verify_ms=%lu\nNOR_PREP_other_ms=%lu\nNOR_PREP_verified_erases=%lu\n",
+                prep.status,(unsigned long)prep.total(),(unsigned long)prep.eraseMs,(unsigned long)prep.blankMs,
+                (unsigned long)prep.markMs,(unsigned long)prep.verifyMs,(unsigned long)prep.otherMs,(unsigned long)prep.verifiedErases);
         if(r)appendFormat(result,"SD_analysis_KiBs=%lu\nWRITE_effective_KiBs=%lu\nREADBACK_KiBs=%lu\n",
             (unsigned long)rateKiB(r->bytes,m.readMs),(unsigned long)(c.programmed?rateKiB(r->bytes,m.stageMs[5]):0),
             (unsigned long)rateKiB(c.readback.checkedBytes,m.stageMs[8]));

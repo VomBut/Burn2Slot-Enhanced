@@ -10,7 +10,7 @@ struct Receipt {
 };
 using StoreFn=bool(*)(const char*,const std::string&,const char**,int*);
 bool storeTxt(const char*,const std::string&,const char**,int*);
-bool writeNumbered(const std::string& dir,const std::string& body,Receipt& out,StoreFn store=storeTxt);
+bool writeNumbered(const std::string& dir,const std::string& body,Receipt& out,StoreFn store=storeTxt,const SessionTrace* prior=nullptr);
 bool writeSuiteReport(const std::string& dir,const std::string& body,Receipt& out);
 bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb=nullptr);
 bool sdBatch(const std::string& dir,bool create,Receipt& out,unsigned& count,Progress cb=nullptr);

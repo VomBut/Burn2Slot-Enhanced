@@ -44,11 +44,43 @@ SaveInfo testEeprom(Bus& b,uint32_t bytes,MemoryTest& t,Progress cb){
     t.passed=t.passes==6&&!t.badBytes;t.reason=t.passed?"EEPROM selected window verified":"EEPROM mismatch";
     s.source=t.reason;if(t.passed){s.type=bytes==512?SaveType::Eeprom4K:SaveType::Eeprom64K;s.bytes=bytes;s.tested=true;}return s;
 }
-bool clearEeprom(Bus& b,uint32_t bytes){
-    unsigned w=width(bytes);if(!w)return false;
+SaveInitTrace clearEepromChecked(Bus& b,uint32_t bytes,Progress cb,WriteStop* stop){
+    SaveInitTrace t;t.attempted=true;
+    unsigned w=width(bytes);if(!w)return t;
+    // An 8-byte write includes its ready poll; a read includes BOTH
+    // request and response. Never poll controls halfway through either.
+    auto cancel=[&](){
+        t.stopRequested=stopWrite(stop);
+        if(t.stopRequested)t.cancelled=true;
+        return t.cancelled;
+    };
+    auto failed=[&](){
+        t.stopRequested=stopWrite(stop); // protocol failure wins over B
+        return t;
+    };
+    if(cancel())return t;
     uint8_t data[8]={255,255,255,255,255,255,255,255};
-    for(uint32_t a=0;a<bytes;a+=8)if(!writeBlock(b,w,a/8,data))return false;
-    for(uint32_t a=0;a<bytes;a+=8){if(!readBlock(b,w,a/8,data))return false;for(uint8_t x:data)if(x!=255)return false;}
-    return true;
+    for(uint32_t a=0;a<bytes;a+=8){
+        if(!writeBlock(b,w,a/8,data))return failed();
+        t.writtenBytes=a+8;
+        if(cb&&(!(t.writtenBytes%128)||t.writtenBytes==bytes))cb("SAVE CLEAR",t.writtenBytes,bytes*2);
+        if(cancel())return t;
+    }
+    for(uint32_t a=0;a<bytes;a+=8){
+        if(!readBlock(b,w,a/8,data))return failed();
+        for(uint8_t x:data)if(x!=255)return failed();
+        t.verifiedBytes=a+8;
+        if(cb&&(!(t.verifiedBytes%128)||t.verifiedBytes==bytes))cb("SAVE CLEAR",bytes+t.verifiedBytes,bytes*2);
+        if(t.verifiedBytes==bytes){
+            // All bytes were verified. Preserve PASS for init itself even
+            // if B at this boundary cancels the overall write operation.
+            t.passed=true;t.stopRequested=stopWrite(stop);return t;
+        }
+        if(cancel())return t;
+    }
+    return t;
+}
+bool clearEeprom(Bus& b,uint32_t bytes){
+    return clearEepromChecked(b,bytes,nullptr,nullptr).passed;
 }
 }

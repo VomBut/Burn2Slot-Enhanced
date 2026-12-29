@@ -11,10 +11,15 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include tests/test_menu.cpp -o "
 "$build/test_menu"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itests/picker_shim -Iarm9/include arm9/source/file_browse.cpp tests/test_picker.cpp -o "$build/test_picker"
 "$build/test_picker"
-g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp arm9/source/readback.cpp tests/test_readback.cpp -o "$build/test_readback"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp arm9/source/readback.cpp tests/test_readback.cpp -Wl,--wrap=fgetc -o "$build/test_readback"
 "$build/test_readback"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_sd.cpp -o "$build/test_sd"
 "$build/test_sd"
 sh tests/run_session.sh "$@"
-g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_storage_faults.cpp -Wl,--wrap=read,--wrap=write,--wrap=close,--wrap=fsync -o "$build/faults"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_storage_faults.cpp -Wl,--wrap=read,--wrap=write,--wrap=close,--wrap=fsync,--wrap=open,--wrap=opendir,--wrap=readdir,--wrap=closedir -o "$build/faults"
 "$build/faults"
+sh tests/run_review_chain.sh
+sh tests/run_write_gates.sh
+sh tests/run_nor_strategy.sh
+sh tests/run_rom_snapshot.sh
+sh tests/run_write_source.sh

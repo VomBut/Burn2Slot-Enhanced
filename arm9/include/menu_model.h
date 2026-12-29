@@ -9,7 +9,7 @@ constexpr Item mainMenu[]={
  {Action::Results,"Результаты и картридж","Results and cartridge","Что уже известно о картридже","Show current cartridge status"},
  {Action::SaveReport,"Сохранить отчёт","Save report","Отчёт TXT на microSD","TXT report on microSD"},
  {Action::Readback,"Сверить картридж с файлом","Compare cartridge with file","Только чтение, без стирания","Read only, no erase"},
- {Action::QuickWrite,"Автозапись + проверка (SRAM)","Auto write + verify (SRAM)","Стирает игру и сохранения!","Erases game and saves!"},
+ {Action::QuickWrite,"Автозапись + проверка","Auto write + verify","Стирает игру и сохранения!","Erases game and saves!"},
  {Action::Suite,"Комплексная проверка","Combined verification","A: чтение / X: с записью","A: read only / X: write"},
  {Action::ManualWrite,"Записать выбранную игру","Write selected game","Нужны проверки картриджа","Cartridge tests required"},
  {Action::Diagnostics,"Диагностика картриджа","Cartridge diagnostics","Определение и опасные тесты","Identify and destructive tests"},
