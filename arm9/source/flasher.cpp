@@ -359,7 +359,15 @@ static ProbeResult probeBuffer(Bus& b,Nor& n,uint32_t sector,uint32_t chunk,Writ
             t.probe="NOR markers changed before probe";return ProbeResult::Stop;
         }
     }else{
-        if(!n.erase(0,sector)||!n.write(0,0x36c9)||!n.write(sector/2-1,0xa53c)){
+        if(!n.erase(0,sector)){
+            t.probe="probe erase/word guard failed";return ProbeResult::Stop;
+        }
+        if(stopWrite(stop)){n.reset();t.probe="write cancelled";return ProbeResult::Stop;}
+        if(!n.write(0,0x36c9)){
+            t.probe="probe erase/word guard failed";return ProbeResult::Stop;
+        }
+        if(stopWrite(stop)){n.reset();t.probe="write cancelled";return ProbeResult::Stop;}
+        if(!n.write(sector/2-1,0xa53c)){
             t.probe="probe erase/word guard failed";return ProbeResult::Stop;
         }
         before[0]=0xc9;before[1]=0x36;before[sector-2]=0x3c;before[sector-1]=0xa5;
@@ -513,6 +521,11 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
     reason=buffered?"verified (buffered)":"verified (word)";return true;
 }
 bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop){
+    // Explicit manual buffer requests must use the same proof/fallback path
+    // as automatic writes, even when the caller doesn't request a trace.
+    // A plain word request with no adaptive trace keeps the word-only path.
+    WriteTrace localTrace;
+    if(buffered&&!adaptive)adaptive=&localTrace;
     return programRomImpl(b,c,fp,r,cb,reason,buffered,observer,adaptive,metrics,stop,false);
 }
 // Single-operation workflow for manually confirmed plain NOR + SRAM/FRAM hardware.

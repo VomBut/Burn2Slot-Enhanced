@@ -190,7 +190,7 @@ int main(){
         std::fill(bytes.begin()+16400,bytes.end(),0x32);
         FILE* src=romFile(bytes);auto input=analyzeRom(src);
         CHECK(!programRom(target,cc,src,input,interrupt,reason,fast,nullptr,nullptr,nullptr,&stopped));
-        CHECK(stopped.stopped&&target.erasures==1&&target.stage==0&&target.mode==FakeBus::Read);
+        CHECK(stopped.stopped&&target.erasures==(fast?2u:1u)&&target.stage==0&&target.mode==FakeBus::Read);
         CHECK(target.rom[15000]==0xffff&&target.saveWrites==0);
         CHECK(fast?target.bufferCount>0:target.programs>0);
         fclose(src);

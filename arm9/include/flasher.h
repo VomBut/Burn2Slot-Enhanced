@@ -17,5 +17,7 @@ bool quickProgramSram(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progress cb,Quick
 // Owns the first analysis, so it cannot trust an unverified cached RomInfo.
 using QuickDetect=bool(*)();
 bool quickProgramSramFromFile(Bus& b,Cart& c,FILE* fp,RomInfo& result,Progress cb,QuickObserver observer=nullptr,QuickDetect detect=nullptr,WriteStop* stop=nullptr,NorProgress detail=nullptr);
+// buffered=true requests a proved buffer path, never an unchecked buffer command.
+// A non-null adaptive trace also requests automatic selection; false/null is word-only.
 bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered=false,QuickObserver observer=nullptr,WriteTrace* adaptive=nullptr,Metrics* metrics=nullptr,WriteStop* stop=nullptr);
 }
