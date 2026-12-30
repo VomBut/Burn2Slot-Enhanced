@@ -15,3 +15,5 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-function -Iarm9/include -It
 "$build/save_clear_gate"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp arm9/source/report.cpp tests/test_eeprom_transport.cpp -o "$build/eeprom_transport"
 "$build/eeprom_transport"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-function -Iarm9/include -Itests arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp arm9/source/readback.cpp arm9/source/report.cpp tests/test_none_transition.cpp -o "$build/none_transition"
+"$build/none_transition"
