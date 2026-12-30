@@ -136,6 +136,8 @@ def capture(sd, path, attempt, source, fault=None):
         sd[path] = replace(record, old=replace(attempt.old, profile="other"))
     reopened = sd.get(path)
     if (not record_matches(reopened, attempt.old, expected_crc)
+            or (reopened.session, reopened.generation, reopened.operation)
+            != (attempt.session, attempt.generation, attempt.operation)
             or reopened.data != source or fault is Fault.CANCEL_AFTER_VERIFY):
         return None
     return Receipt(path, attempt, expected_crc)
@@ -235,6 +237,50 @@ class SaveBackupSpec(unittest.TestCase):
                 self.assertFalse(backup_prerequisite(self.sd, attempt, receipt))
                 self.assertFalse(backup_prerequisite(self.sd, attempt, previous))
                 self.assertEqual(self.sd[previous.path], saved)
+
+    def _assert_reopen_metadata_refused(self, **changed):
+        class ReopenFault(dict):
+            def get(self, key, default=None):
+                record = super().get(key, default)
+                if key == "new" and record is not None:
+                    return replace(record, **changed)
+                return record
+
+        previous = self.backup(path="previous")
+        old = self.sd[previous.path]
+        sd = ReopenFault(self.sd)
+        attempt = replace(self.attempt, operation="fresh-operation")
+        receipt = capture(sd, "new", attempt, self.old)
+        self.assertIsNone(receipt)
+        self.assertFalse(backup_prerequisite(sd, attempt, receipt))
+        self.assertFalse(backup_prerequisite(sd, attempt, previous))
+        self.assertEqual(sd["previous"], old)
+        self.assertEqual(sd["new"].data, self.old)
+        self.assertEqual(sd.get("new"), replace(sd["new"], **changed))
+        self.assertNotEqual(sd.get("new"), sd["new"])
+
+    def test_reopen_wrong_session_refused(self):
+        self._assert_reopen_metadata_refused(session="other-cart")
+
+    def test_reopen_wrong_generation_refused(self):
+        self._assert_reopen_metadata_refused(generation=2)
+
+    def test_reopen_wrong_operation_refused(self):
+        self._assert_reopen_metadata_refused(operation="another-operation")
+
+    def test_reopen_matching_metadata_receipt(self):
+        previous = self.backup(path="previous")
+        old = self.sd[previous.path]
+        attempt = replace(self.attempt, session="new-cart", generation=7,
+                          operation="fresh-operation")
+        receipt = capture(self.sd, "new", attempt, self.old)
+        self.assertEqual(receipt, Receipt("new", attempt, crc(self.old)))
+        self.assertEqual(self.sd["new"], Record(
+            attempt.old, attempt.session, attempt.generation,
+            attempt.operation, crc(self.old), self.old))
+        self.assertTrue(backup_prerequisite(self.sd, attempt, receipt))
+        self.assertFalse(backup_prerequisite(self.sd, attempt, previous))
+        self.assertEqual(self.sd["previous"], old)
 
     def test_exclusive_new_file_and_retry(self):
         first = self.backup()
