@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Сбор отчётов B2S 0.6.1 на ПК: только чтение, Python 3.9+."""
+"""Сбор отчётов B2S 0.6.2 на ПК: только чтение, Python 3.9+."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,7 @@ import stat
 import sys
 import zipfile
 
-NAME = re.compile(r"[BRST]601[0-9]{4}\.(TXT|TMP)", re.ASCII | re.IGNORECASE)
+NAME = re.compile(r"[BRST]602[0-9]{4}\.(TXT|TMP)", re.ASCII | re.IGNORECASE)
 MAX_BYTES = 32 * 1024 * 1024
 MAX_FILES = 4000
 RECEIPTS_LIMIT = 65536
@@ -109,7 +109,7 @@ def capture(folder, output, receipts=None):
     note = snapshot(Path(receipts), RECEIPTS_LIMIT) if receipts is not None else None
     folder_id = directory_identity(folder)
     names = report_names(folder)
-    manifest = {"format": "B2S-DS-INTAKE-1", "firmware": "0.6.1",
+    manifest = {"format": "B2S-DS-INTAKE-1", "firmware": "0.6.2",
                 "hardware_verdict": "UNTESTED_BY_COLLECTOR", "files": [],
                 "issues": [], "receipts_included": note is not None}
     issues = manifest["issues"]
@@ -172,7 +172,7 @@ def capture(folder, output, receipts=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", help="папка с отчётами S601/B601/R601/T601")
+    parser.add_argument("source", help="папка с отчётами S602/B602/R602/T602")
     parser.add_argument("output", help="новый ZIP на ПК, вне исходной папки")
     parser.add_argument("--receipts", help="необязательный текст с экранными квитанциями")
     args = parser.parse_args()
