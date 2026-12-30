@@ -48,13 +48,26 @@ class Resume(unittest.TestCase):
 
     def test_wrong_run(self):
         for key, value in (("event", "push"), ("head_sha", "d"*40), ("path", "other"),
-                           ("repository", dict(full_name="other")), ("pull_requests", [])):
+                           ("repository", dict(full_name="other")),
+                           ("pull_requests", [dict(self.pr, number=999)])):
             old = self.runs[0][key]
             self.runs[0][key] = value
             self.assertIn("host=NO_MATCH", self.decision())
             self.runs[0][key] = old
         self.runs[0]["pull_requests"] = [dict(self.pr, base=dict(sha="e"*40))]
         self.assertIn("host=STALE", self.decision())
+
+    def test_unlinked_newer_run_blocks_fallback(self):
+        newer = dict(self.runs[0], id=99, run_number=4, pull_requests=[])
+        self.runs.append(newer)
+        for status, conclusion in (("queued", None), ("completed", "failure"),
+                                   ("completed", "success")):
+            newer.update(status=status, conclusion=conclusion)
+            self.assertIn("host=CHECK_LINK", self.decision())
+        newer["pull_requests"] = [dict(self.pr, number=999)]
+        self.assertEqual(self.decision(), "CHECK_ARTIFACTS")
+        newer.update(pull_requests=[], run_number=1)
+        self.assertEqual(self.decision(), "CHECK_ARTIFACTS")
 
     def test_incomplete(self):
         self.assertEqual(check(self.pr, dict(total_count=3, workflow_runs=self.runs),

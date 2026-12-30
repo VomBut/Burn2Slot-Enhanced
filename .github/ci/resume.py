@@ -32,12 +32,16 @@ def check(pr, page, summaries):
         candidates = [r for r in runs if r["repository"]["full_name"] == REPO
                       and r["event"] == "pull_request" and r["path"] == path
                       and r["head_sha"] == head
-                      and any(p["number"] == pr["number"] for p in r["pull_requests"])]
+                      and (not r["pull_requests"] or
+                           any(p["number"] == pr["number"] for p in r["pull_requests"]))]
         if not candidates:
             result[job] = "NO_MATCH"
             continue
         run = max(candidates, key=lambda r: (r["run_number"], r["id"]))
-        if not any(p["number"] == pr["number"] and p["base"]["sha"] == base
+        # Missing association cannot rule out a newer attempt for this PR.
+        if not run["pull_requests"]:
+            result[job] = "CHECK_LINK"
+        elif not any(p["number"] == pr["number"] and p["base"]["sha"] == base
                    and p["head"]["sha"] == head for p in run["pull_requests"]):
             result[job] = "STALE"
         elif run["status"] in ("queued", "in_progress", "requested", "pending", "waiting"):
