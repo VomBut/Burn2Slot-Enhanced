@@ -35,7 +35,8 @@ SaveInfo testEeprom(Bus& b,uint32_t bytes,MemoryTest& t,Progress cb){
             if(cb&&!(a%128))cb("EEPROM W",p*bytes+a,bytes*6);
         }
         for(uint32_t a=0;a<bytes;a+=8){
-            if(!readBlock(b,w,a/8,data)){t.firstBad=a;t.reason="EEPROM read transport";s.source=t.reason;return s;}
+            // Preserve an earlier verified mismatch while reporting the transport failure.
+            if(!readBlock(b,w,a/8,data)){t.firstBad=std::min(t.firstBad,a);t.reason="EEPROM read transport";s.source=t.reason;return s;}
             for(unsigned i=0;i<8;++i){uint8_t d=data[i]^pattern(a+i,p);if(!d)continue;
                 ++t.badBytes;t.firstBad=std::min(t.firstBad,a+i);while(d){++t.badBits;d&=d-1;}}
         }
