@@ -143,7 +143,7 @@ static const char* sdCacheLabel(){
     return sdCacheBypass?tr("SD: без кэша DVM","SD: DVM cache off"):tr("SD: обычный кэш DVM","SD: default DVM cache");
 }
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.4.1\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.4.1\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.5.0\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.5.0\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -274,6 +274,8 @@ static void progress(const char* what,uint32_t done,uint32_t total){
     if(!strcmp(what,"READ ROM"))label=tr("Чтение ROM с SD","Reading ROM from SD");
     else if(!strcmp(what,"CHECK ROM"))label=tr("Проверка файла ROM","Checking ROM file");
     else if(!strcmp(what,"WRITE"))label=tr("Запись ROM","Writing ROM");
+    else if(!strcmp(what,"BUFFER PROBE"))label=tr("Проверка буфера","Buffer probe");
+    else if(!strcmp(what,"WORD FALLBACK"))label=tr("Переход на запись слов","Switching to word write");
     else if(!strcmp(what,"READBACK"))label=tr("Сверка картриджа с файлом","Comparing cartridge with file");
     else if(!strcmp(what,"VERIFY"))label=tr("Проверка записи","Verifying ROM");
     else if(!strcmp(what,"NOR MARK"))label=tr("Проверка адресов NOR","Testing NOR addresses");
@@ -365,15 +367,15 @@ static void flash(){
     if(!confirm(tr("ЭКСПЕРИМЕНТАЛЬНАЯ ЗАПИСЬ\nСтарые данные уничтожатся.\nТолько тестовый картридж.\nНе отключать питание.","EXPERIMENTAL PROGRAMMING\nOld data will be erased.\nTest cartridges only.\nDo not power off.")))return;
     bool buffered=false;
     if(canBuffer(cart)){
-        iprintf(tr("\x1b[2JСпособ записи\nA: по словам (рекомендуется)\nX: буфер (эксперимент)\nB: отмена\n","\x1b[2JWrite mode\nA: word (recommended)\nX: buffer (experimental)\nB: cancel\n"));
+        iprintf(tr("\x1b[2JСпособ записи\nA: по словам (рекомендуется)\nX: буфер после пробы\nB: отмена\n","\x1b[2JWrite mode\nA: word (recommended)\nX: buffer after probe\nB: cancel\n"));
         for(;;){unsigned k=getKey();if(k&KEY_B)return;if(k&KEY_A)break;if(k&KEY_X){buffered=true;break;}}
     }
     cart.session={};cart.session.mode="manual_write";
     FILE* f=fopen(filename.c_str(),"rb");const bool opened=f!=nullptr;const char* reason="open failed";
     iprintf(tr("\x1b[2JЗапись игры...\nНе отключать питание.\n","\x1b[2JProgramming game...\nDo not power off.\n"));
-    cart.writeTrace={};cart.writeTrace.mode=buffered?"manual buffer":"manual word";
+    cart.writeTrace={};if(!buffered)cart.writeTrace.mode="manual word";
     beginWrite();
-    cart.programmed=f&&programRom(bus,cart,f,selected,progress,reason,buffered,nullptr,nullptr,nullptr,&writeStop);
+    cart.programmed=f&&programRom(bus,cart,f,selected,progress,reason,buffered,nullptr,buffered?&cart.writeTrace:nullptr,nullptr,&writeStop);
     cart.session.manualRomResult=cart.programmed?"PASS":!opened?"SKIP":writeStop.stopped?"CANCELLED":"FAIL";
     if(f&&!closeSource(f)&&cart.programmed){cart.programmed=false;reason="source close failed";}
     if(cart.programmed&&stopWrite(&writeStop))cart.programmed=false;
@@ -781,7 +783,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.4.1","B2S v0.4.1 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.5.0","B2S v0.5.0 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);

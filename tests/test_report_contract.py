@@ -14,7 +14,7 @@ def seal(body):
     return body+b"BODY_CRC32="+crc(body).encode()+b"\nREPORT_END\n"
 
 def run(folder, binary):
-    sn="S4010002.TXT"
+    sn="S5000002.TXT"
     good=(folder/sn).read_bytes()
     d=parse(good)
     assert d["SESSION_mode"]=="suite_read" and d["SESSION_REPORT"]=="RUNNING"
@@ -28,8 +28,8 @@ def run(folder, binary):
     def add(text): return seal(raw+text+b"\n")
     cases=[
        ("original",good,True),
-       ("previous firmware header",seal(raw.replace(b"v0.4.1",b"v0.3.53",1)),False),
-       ("previous stage candidate",seal(raw.replace(b"v0.4.1",b"v0.4.0",1)),False),
+       ("previous firmware header",seal(raw.replace(b"v0.5.0",b"v0.3.53",1)),False),
+       ("previous stage candidate",seal(raw.replace(b"v0.5.0",b"v0.4.1",1)),False),
        ("unique extension",add(b"QA_future_field=known"),True),
        ("UTF-8 value",add("QA_comment=тест".encode()),True),
        ("timing zero",replace("SESSION_SD_ms",b"0"),True),
@@ -69,7 +69,7 @@ def run(folder, binary):
         p=Path(temp)
         for t in folder.glob("T*.TXT"):(p/t.name).write_bytes(t.read_bytes())
         # An earlier valid S must not hide damage in the newest one.
-        (p/"S4010000.TXT").write_bytes(good)
+        (p/"S5000000.TXT").write_bytes(good)
         for label,body,expected in cases:
             target=p/sn;target.write_bytes(body)
             r=subprocess.run([str(binary),str(p),sn],capture_output=True,text=True)
@@ -81,7 +81,7 @@ def run(folder, binary):
             if ds_ok!=expected or pc_ok!=expected:
                 failures+=1
                 print("FAIL QA-02:",label,"DS",ds_ok,"PC",pc_ok,"expected",expected)
-        assert (p/"S4010000.TXT").read_bytes()==good
+        assert (p/"S5000000.TXT").read_bytes()==good
     if failures:
         print(f"QA-02 baseline: {failures} of {len(cases)} cases diverged from expected")
         raise SystemExit(1)

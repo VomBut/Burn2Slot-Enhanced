@@ -104,6 +104,46 @@ int main(){
         r.save=spec;++c.save.bytes;
         reject(c,r,true,false);
     }
+    // M05-01: explicit manual X must prove buffer operation even without a
+    // report trace. A CFI buffer field is only permission to attempt the probe.
+    FakeBus bufferBase(16*MiB);
+    bufferBase.maker=1;bufferBase.device=0x227e;bufferBase.ext1=0x2221;bufferBase.ext2=0x2201;
+    cfiTable(bufferBase.cfi,24);
+    auto bufferCart=inspect(bufferBase,true);
+    assert(canBuffer(bufferCart)&&testNorAuto(bufferBase,bufferCart,nullptr));
+    bufferCart.save=cart.save;bufferCart.saveTest=cart.saveTest;
+    for(bool reportTrace:{false,true})for(auto fault:{FakeBus::NoFault,
+            FakeBus::IgnoreBuffer,FakeBus::WrongBuffer,FakeBus::PartialBuffer}){
+        FakeBus target=bufferBase;
+        auto bytes=data;
+        for(size_t i=1024;i<bytes.size();++i)bytes[i]=uint8_t(1+i%251);
+        FILE* source=romFile(bytes);auto r=analyzeRom(source);
+        assert(canProgram(bufferCart,r)&&canBuffer(bufferCart));
+        target.bufferFault=fault;target.bufferFaultAt=2;
+        WriteTrace trace;const char* why=nullptr;
+        bool ok=programRom(target,bufferCart,source,r,nullptr,why,true,nullptr,
+                           reportTrace?&trace:nullptr);
+        fclose(source);
+        const bool success=fault!=FakeBus::PartialBuffer;
+        const bool fast=fault==FakeBus::NoFault;
+        assert(ok==success&&target.erasures-bufferBase.erasures==unsigned(success?2:1));
+        assert(target.stage==0&&target.mode==FakeBus::Read);
+        assert(target.saveWrites==0&&target.save==bufferBase.save);
+        if(success){
+            assert(!strcmp(why,fast?"verified (buffered)":"verified (word)"));
+            for(size_t i=0;i<128*KiB;++i)
+                assert(uint8_t(target.rom[i/2]>>(8*(i%2)))==(i<bytes.size()?bytes[i]:0xff));
+        }else{
+            assert(!strcmp(why,"buffer probe timeout; state unproven"));
+            assert(target.bufferCount==2&&target.programs-bufferBase.programs==2);
+        }
+        if(reportTrace){
+            assert(!strcmp(trace.mode,fast?"buffered":success?"word":"not started"));
+            assert(!strcmp(trace.fallback,fault==FakeBus::IgnoreBuffer?"probe ignored":
+                fault==FakeBus::WrongBuffer?"probe mismatch":"none"));
+        }
+    }
+    puts("PASS M05-01: 8 manual buffer probe/fallback/stop cases, no SAVE writes");
     fclose(fp);
     printf("PASS SAFE-01: %u denied cases, diagnostics isolated, zero NOR/SAVE changes\n",cases);
 }

@@ -14,7 +14,7 @@ include $(DEVKITARM)/ds_rules
 # SOURCES is a list of directories containing source code
 # INCLUDES is a list of directories containing extra header files
 #---------------------------------------------------------------------------------
-TARGET := Burn2Slot_Enhanced_v0.4.1
+TARGET := Burn2Slot_Enhanced_v0.5.0
 BUILD		:=	build
 SOURCES		:=	arm9/source
 INCLUDES	:=	arm9/include build
@@ -55,7 +55,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 export GAME_ICON := $(CURDIR)/icon.bmp
 export GAME_TITLE := Burn2Slot Enhanced
-export GAME_SUBTITLE1 := Experimental 0.4.1
+export GAME_SUBTITLE1 := Experimental 0.5.0
 export GAME_SUBTITLE2 := Based on Burn2Slot
 
 export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir))
