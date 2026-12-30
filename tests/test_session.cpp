@@ -182,12 +182,27 @@ static bool ru=true,requireConsent=false;
 static unsigned clears=0,picks=0;
 void printTop(const char*,...){}
 bool singleScreen(){return true;}
-void toggleScreens(){}
+static unsigned toggleCalls=0;
+void toggleScreens(){++toggleCalls;}
 unsigned screenSwitchCount(){return 0;}
 bool russianUi(){return ru;}
 void toggleLanguage(){ru=!ru;}
 const char* tr(const char* a,const char* b){return ru?a:b;}
 static unsigned liveCounts=0;
+static std::string row(unsigned y);
+static std::string screenLine(const char* text){
+    uint16_t cells[64];std::fill_n(cells,64,32);
+    b2sui::Screen screen{cells};
+    b2sui::render(screen,text);
+    assert(screen.y==0&&screen.x<=32);
+    return std::string(cells,cells+32);
+}
+static void checkNorScope(){
+    assert(row(16)==screenLine(ru?"Проверка всех секторов NOR":"Checking all NOR sectors"));
+    assert(row(14)==screenLine(ru?"Не отключать питание":"Do not power off"));
+    assert(row(15)==screenLine(ru?"B: остановить без отката":"B: stop (no rollback)"));
+    assert(row(17)==std::string(32,' '));
+}
 static bool cancelBeforeManualInit=false;
 int printBottom(const char* fmt,...){
     char buf[2048];va_list args;va_start(args,fmt);int n=vsnprintf(buf,sizeof(buf),fmt,args);va_end(args);
@@ -201,6 +216,8 @@ int printBottom(const char* fmt,...){
         assert(sscanf(buf+8,"%u/%u",&done,&total)==2&&total==128);
         assert(done==liveCounts%129);
         assert(quickDash.lines[unsigned(QuickStage::Nor)].state==QuickState::Running);
+        if(runMode==SessionMode::QuickWrite&&selected.bytes==56584&&
+           !writeStop.requested&&(done==0||done==64||done==128))checkNorScope();
         ++liveCounts;
     }
     return n;
@@ -266,15 +283,15 @@ static void reportRecovery(const std::string& root,bool language,bool exhausted)
         assert(bus.erasures==erases&&bus.programs==programs);
     };
     run(SessionMode::SuiteRead);
-    assert(cart.readback.passed&&cart.session.sdPassed&&lastReport=="S4000000.TXT");
+    assert(cart.readback.passed&&cart.session.sdPassed&&lastReport=="S4010000.TXT");
     const auto first=verifyReceipt(true);
     const auto oldBatch=cart.session.sdFile;
-    assert(oldBatch=="T4000009.TXT");
+    assert(oldBatch=="T4010009.TXT");
     unchanged();
 
     // Reserve the last number with a valid earlier suite. In the other case
     // only the final report's mount flag is off, not the host filesystem.
-    const auto previous=exhausted?"S4009999.TXT":"S4000000.TXT";
+    const auto previous=exhausted?"S4019999.TXT":"S4010000.TXT";
     if(exhausted)fs::copy_file(base+"/"+lastReport,base+"/"+previous);
     else sdReady=false;
     closeRequested=false;
@@ -292,13 +309,13 @@ static void reportRecovery(const std::string& root,bool language,bool exhausted)
     expectLine(13,ru?"ROM: OK | TXT: СБОЙ":"ROM: OK | TXT: FAIL");
     expectLine(17,ru?"Y: Сохранить копию TXT (B/R)":"Y: Save TXT copy (B/R)");
     assert(row(18).find("START:")!=std::string::npos);
-    assert(cart.readback.passed&&cart.session.sdPassed&&cart.session.sdFile=="T4000019.TXT");
+    assert(cart.readback.passed&&cart.session.sdPassed&&cart.session.sdFile=="T4010019.TXT");
     assert(quickDash.lines[unsigned(QuickStage::Report)].state==QuickState::Failed);
     const auto failedStage=std::string(exhausted?"no free name":"not mounted");
     const int expectedError=exhausted?EEXIST:EIO;
     assert(reportError==expectedError&&reportStage==failedStage&&receipt.attempts==0);
     assert(row(16).find("SD: "+failedStage+" ("+std::to_string(expectedError)+")")==0);
-    assert(row(16).find("S400")==std::string::npos&&!fs::exists(base+"/S4000001.TXT"));
+    assert(row(16).find("S401")==std::string::npos&&!fs::exists(base+"/S4010001.TXT"));
     if(exhausted)assert(lastReport.empty()&&receipt.error==EEXIST);
     else assert(lastReport=="SD error"&&!receipt.bytes&&!receipt.crc&&!reportMs);
     assert(readFile(base+"/"+previous)==first);
@@ -310,13 +327,13 @@ static void reportRecovery(const std::string& root,bool language,bool exhausted)
     const auto before=picks;
     const auto result=currentReport("FAIL");
     assert(saveReportCopy());resultView();
-    assert(picks==before&&lastReport=="B4000000.TXT"&&cart.readback.passed);
+    assert(picks==before&&lastReport=="B4010000.TXT"&&cart.readback.passed);
     const auto manual=verifyReceipt(false);
-    assert(readFile(base+"/R4000000.TXT")==manual);
+    assert(readFile(base+"/R4010000.TXT")==manual);
     assert(manual==result&&manual.find("SESSION_REPORT=FAIL\n")!=std::string::npos&&manual.find("REPORT_initial=FAIL\n")!=std::string::npos);
-    assert(manual.find("SESSION_SD_last=T4000019.TXT\n")!=std::string::npos);
-    assert(readFile(firstDir+"/S4000000.TXT")==first&&readFile(firstDir+"/"+previous)==first);
-    assert(!fs::exists(base+"/T4000020.TXT"));
+    assert(manual.find("SESSION_SD_last=T4010019.TXT\n")!=std::string::npos);
+    assert(readFile(firstDir+"/S4010000.TXT")==first&&readFile(firstDir+"/"+previous)==first);
+    assert(!fs::exists(base+"/T4010020.TXT"));
     unchanged();
 
     run(SessionMode::Review);
@@ -330,7 +347,7 @@ static void reportRecovery(const std::string& root,bool language,bool exhausted)
     assert(cart.session.priorMatched&&cart.session.sdVerified==10&&cart.readback.passed);
     assert(readFile(firstDir+"/"+previous)==first);
     unchanged();
-    printf("PASS SD-01 %s: %s -> B400 + R400; Y %suses %s / %s, no cart writes\n",
+    printf("PASS SD-01 %s: %s -> B401 + R401; Y %suses %s / %s, no cart writes\n",
            ru?"RU":"EN",failedStage.c_str(),exhausted?"finds no suite in fresh dir, original dir ":"",
            previous,oldBatch.c_str());
 }
@@ -371,6 +388,43 @@ static void checkNorLine(){
     quickNorDetail(NorStep::Verify,0,128);
     assert(row(12)==std::string(32,' ')&&bus.romWrites==rom&&bus.saveWrites==save);
     puts("PASS UI-331: RU/EN 32 cells, 1024 sectors, no spill, no redraw of dashboard or writes");
+}
+static void checkQuickNorProgress(){
+    clockOk=true;
+    for(bool language:{false,true}){
+        ru=language;runMode=SessionMode::QuickWrite;
+        quickDash.prepare(runMode);quickDrawAll();beginWrite();
+        const auto before=clears, switches=toggleCalls;
+        liveCounts=0;
+        quickEvent(QuickStage::Nor,QuickState::Running);
+        const auto start=quickStart[unsigned(QuickStage::Nor)];
+        for(unsigned i=0;i<=64;++i){
+            hostTicks()=start+i*1000;
+            quickNorDetail(NorStep::EraseMark,i,128);
+            if(i==0||i==64)checkNorScope();
+        }
+        assert(row(12).find("64/128")!=std::string::npos);
+        assert(row(13).find("~01:04")!=std::string::npos);
+        fakeKey=KEY_SELECT;quickProgress("NOR MARK",64,384);
+        assert(toggleCalls==switches+1&&clears==before);
+        checkNorScope();
+        quickEvent(QuickStage::Nor,QuickState::Passed);
+        quickEvent(QuickStage::Write,QuickState::Running);
+        assert(row(16)==std::string(32,' ')&&row(13)==std::string(32,' '));
+        assert(row(15).find("B:")==0&&clears==before);
+        finishWrite();liveCounts=0;
+
+        quickDash.prepare(runMode);quickDrawAll();beginWrite();
+        quickEvent(QuickStage::Nor,QuickState::Running);
+        fakeKey=KEY_B;quickProgress("NOR MARK",0,384);
+        assert(writeStop.requested&&row(15)==screenLine(ru?"Остановка...":"Stopping..."));
+        finishWrite();quickDash.abort();
+        quickEvent(QuickStage::Report,QuickState::Running);
+        assert(row(16)==std::string(32,' '));
+        writeStop={};
+    }
+    clockOk=false;
+    puts("PASS M04-02: RU/EN NOR scope, 32 cells, sector 0/64, ETA, SELECT, B, write and report transitions");
 }
 static void checkNorEta(){
     NorPassEta eta;
@@ -437,7 +491,7 @@ static void checkStartExit(const std::string& root,const std::string& source){
         closeRequested=false;cartCloseCalls=unmountCalls=keyFrames=exitIoCalls=exitHandles=exitKeyIndex=0;
         exitKeys={KEY_DOWN,KEY_DOWN,KEY_DOWN,KEY_DOWN,KEY_DOWN,KEY_A,
                   mode==1?KEY_Y:KEY_A,KEY_START};
-        if(mode==2){std::ofstream(base+"/S4009999.TXT")<<"reserved";}
+        if(mode==2){std::ofstream(base+"/S4019999.TXT")<<"reserved";}
         cart=oldCart;scriptedExit=watchExitIo=true;
         runMenuAndClose(reportVolume(base));
         scriptedExit=watchExitIo=false;
@@ -448,7 +502,7 @@ static void checkStartExit(const std::string& root,const std::string& source){
         if(mode<2){
             assert(cart.readback.passed&&cart.session.sdPassed&&exitReceiptAvailable());
             const auto name=lastReport,bytes=readFile(base+"/"+name);
-            assert(name==(mode?"B4000000.TXT":"S4000000.TXT"));
+            assert(name==(mode?"B4010000.TXT":"S4010000.TXT"));
             assert(bytes.find("SD_cache_mode=bypass\n")!=std::string::npos);
             if(mode)assert(bytes.find("PREVIOUS_SD_cache_mode=bypass\n")!=std::string::npos);
             assert(row(5).find(name)==0&&bytes.size()==receipt.bytes&&diskCrc(bytes)==receipt.crc);
@@ -458,7 +512,7 @@ static void checkStartExit(const std::string& root,const std::string& source){
         }else{
             assert(cart.readback.passed&&reportError==EEXIST&&!exitReceiptAvailable());
             assert(row(5).find("no free name")==0&&row(6).find("errno ")==0);
-            assert(row(5).find("B400")==std::string::npos&&row(6).find("CRC")==std::string::npos);
+            assert(row(5).find("B401")==std::string::npos&&row(6).find("CRC")==std::string::npos);
         }
     }
     beforeUnmount=nullptr;
@@ -827,7 +881,7 @@ static void testNoSave(const std::string& original){
         fs::copy_file(base+"/"+lastReport,dir/lastReport);
         fs::copy_file(base+"/R"+lastReport.substr(1),dir/("R"+lastReport.substr(1)));
     }
-    auto xSuite=base+"/S4000000.TXT";auto priorX=readFile(xSuite);
+    auto xSuite=base+"/S4010000.TXT";auto priorX=readFile(xSuite);
     assert(cart.romTest.passed);
     run(SessionMode::SuiteRead);
     auto aName=lastReport;auto freshBatch=cart.session.sdFile;
@@ -1254,8 +1308,8 @@ static void testDirectoryReceipts(const std::string& root){
             base=root+"/qa17_"+std::to_string(int(kind))+"_"+mode;assert(fs::create_directory(base));
             choice=small;sdReady=true;liveCounts=0;cart=Cart{};
             run(SessionMode::SuiteRead);assert(cart.readback.passed&&cart.session.sdPassed&&exitReceiptAvailable());
-            auto old=files();assert(old.count("S4000000.TXT"));
-            auto oldS=old.at("S4000000.TXT");
+            auto old=files();assert(old.count("S4010000.TXT"));
+            auto oldS=old.at("S4010000.TXT");
             if(mode=="manual"){
                 cart=inspect(bus,true);assert(canTestNor(cart)&&testNorAuto(bus,cart,nullptr));
                 cart.save=testSramAdaptive(bus,cart.saveTest,cart.saveTrace);
@@ -1300,10 +1354,10 @@ static void testDirectoryReceipts(const std::string& root){
             firstVisible(initial=="FAIL");
             if(mode=="y"){
                 // Valid prior S is guarded even on a retry. Corrupt only the host test file.
-                std::ofstream(base+"/S4000000.TXT",std::ios::binary|std::ios::trunc)<<"changed";
+                std::ofstream(base+"/S4010000.TXT",std::ios::binary|std::ios::trunc)<<"changed";
                 auto changed=files();assert(!saveReportCopy());noStale("S before B");
                 assert(files()==changed&&busState()==before);
-                std::ofstream(base+"/S4000000.TXT",std::ios::binary|std::ios::trunc)<<oldS;
+                std::ofstream(base+"/S4010000.TXT",std::ios::binary|std::ios::trunc)<<oldS;
             }
             assert(saveReportCopy());resultView();const auto second=verifyReceipt(false);
             assert(second==body&&busState()==before&&files().size()==disk.size()+2&&cart.operation==operation&&cart.session.stages==stages);
@@ -1323,6 +1377,7 @@ int main(int argc,char** argv){
     checkCacheMode();
     checkNorLine();
     checkNorEta();
+    checkQuickNorProgress();
     char root[]="/tmp/b319-session-XXXXXX";assert(mkdtemp(root));base=root;
     auto cwd=fs::current_path();
     clockOk=sdReady=true;clockSampleMs=63;
@@ -1369,12 +1424,12 @@ int main(int argc,char** argv){
     fault=true;runSession(SessionMode::SuiteWrite);fault=false;
     assert(!bus.romWrites&&!bus.saveWrites&&picks==1);
     // Reserving the final test file prevents a fresh SD batch.
-    std::ofstream(base+"/T4009999.TXT").close();
+    std::ofstream(base+"/T4019999.TXT").close();
     run(SessionMode::SuiteWrite,true);
     assert(lastAlert==Alert::Error);
     assert(!bus.romWrites&&!bus.saveWrites&&!cart.session.sdPassed&&!cart.commanded);
     assert(readFile(base+"/"+lastReport).find("SESSION_checks=FAIL")!=std::string::npos);
-    fs::remove(base+"/T4009999.TXT");
+    fs::remove(base+"/T4019999.TXT");
     // Complete integration path, no cold boot or hardware result implied.
     run(SessionMode::SuiteWrite,true);
     assert(cart.session.sdPassed&&cart.session.sdVerified==10&&cart.programmed&&cart.readback.passed);
@@ -1411,7 +1466,7 @@ int main(int argc,char** argv){
     assert(row(13).find("All stages passed")==0);
     assert(cart.romTest.passed&&cart.save.tested); // no change to existing eligibility
     const auto suiteName=lastReport;
-    assert(suiteName=="S4000002.TXT");
+    assert(suiteName=="S4010002.TXT");
     // Review uses prior suite data even if an unrelated SD batch is newer.
     Receipt batch;unsigned count=0;assert(sdBatch(base+"/",true,batch,count));
     auto initialCart=cart;cart=Cart{}; // simulate fresh in-memory state
@@ -1420,7 +1475,7 @@ int main(int argc,char** argv){
     auto reviewed=readFile(base+"/"+lastReport);
     assert(reviewed.find("PREVIOUS_report="+suiteName)!=std::string::npos);
     assert(reviewed.find("PREVIOUS_READBACK_checked_bytes=8388608")!=std::string::npos);
-    assert(lastReport.substr(0,4)=="B400");
+    assert(lastReport.substr(0,4)=="B401");
     // Contradictions are rejected even when the body CRC was recomputed.
     for(auto key:{"SESSION_SD_error","SESSION_SD_attempted","SESSION_SD_stage","READBACK_attempted","READBACK_first_bad","READBACK_checked_bytes","READBACK_cart_crc","SESSION_SD_created","SESSION_WRITE","READBACK_bad_bytes","ROM_crc","SESSION_checks","SESSION_SD_last","SAVE_test_passes"}){
         auto changed=body.substr(0,body.rfind("BODY_CRC32="));
@@ -1428,12 +1483,12 @@ int main(int argc,char** argv){
         auto where=changed.find(marker);assert(where!=std::string::npos);where+=marker.size();
         changed.replace(where,changed.find('\n',where)-where,"99999999999");
         char end[64];snprintf(end,sizeof end,"BODY_CRC32=%08X\nREPORT_END\n",crc32Update(0xffffffffu,(const uint8_t*)changed.data(),changed.size())^0xffffffffu);
-        std::ofstream(base+"/S4000003.TXT",std::ios::binary)<<changed<<end;
+        std::ofstream(base+"/S4010003.TXT",std::ios::binary)<<changed<<end;
         run(SessionMode::Review);
         assert(!cart.session.priorValid&&!cart.session.sdPassed&&!cart.readback.attempted&&cart.session.priorSummary.empty());
         assert(cart.session.sdError==EINVAL);
     }
-    fs::remove(base+"/S4000003.TXT");
+    fs::remove(base+"/S4010003.TXT");
     // Wrong selected file may not be treated as the ROM of the last suite.
     {std::fstream x(choice,std::ios::binary|std::ios::in|std::ios::out);x.seekp(5000);x.put(char(data[5000]^1));}
     run(SessionMode::Review);
@@ -1444,10 +1499,10 @@ int main(int argc,char** argv){
     run(SessionMode::Review);
     assert(!cart.session.priorValid&&!cart.session.sdPassed&&!cart.readback.attempted);
     std::ofstream(base+"/"+suiteName,std::ios::binary).write(body.data(),body.size());
-    std::ofstream(base+"/S4000003.TXT")<<"incomplete";
-    run(SessionMode::Review);assert(!cart.session.priorValid&&cart.session.priorName=="S4000003.TXT");
-    fs::remove(base+"/S4000003.TXT");
-    fs::remove(base+"/T4000012.TXT");
+    std::ofstream(base+"/S4010003.TXT")<<"incomplete";
+    run(SessionMode::Review);assert(!cart.session.priorValid&&cart.session.priorName=="S4010003.TXT");
+    fs::remove(base+"/S4010003.TXT");
+    fs::remove(base+"/T4010012.TXT");
     run(SessionMode::Review);
     assert(cart.session.priorValid&&!cart.session.sdPassed&&cart.session.sdVerified==2&&!cart.readback.attempted);
     cart=initialCart;
