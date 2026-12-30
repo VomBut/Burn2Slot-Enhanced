@@ -15,8 +15,8 @@ from test_sd_check import sealed
 def run(folder):
     src={p.name:p.read_bytes() for d in (folder,folder/"bypass") for p in d.glob("*.TXT")}
     assert len(src)==26,sorted(src)
-    ds,db="S5040002.TXT","B5040001.TXT"
-    bs,bb="S5040000.TXT","B5040000.TXT"
+    ds,db="S6000002.TXT","B6000001.TXT"
+    bs,bb="S6000000.TXT","B6000000.TXT"
     dr,br="R"+db[1:],"R"+bb[1:]
     def receipt(s,b,files):
         return s,len(files[s]),crc(files[s]),b,len(files[b]),crc(files[b])
@@ -33,7 +33,7 @@ def run(folder):
         assert good["same_rom"] and good["separate_batches"]
         assert all(g["passed"] for g in good["groups"].values())
         assert "Данные пригодны" in render(good)
-        for k in (ds,db,dr,bs,bb,br,"T5040001.TXT","T5040019.TXT"):
+        for k in (ds,db,dr,bs,bb,br,"T6000001.TXT","T6000019.TXT"):
             for v in (None,b"",src[k][:-1]):
                 bad=check({k:v})
                 assert not bad["comparable"] and k in bad["errors"],(k,bad)
@@ -41,7 +41,7 @@ def run(folder):
         assert not check({bb:None,br:None})["comparable"]
         missing=check({k:None for k in (bs,bb,br,*good["groups"]["bypass"]["t_files"])})
         assert not missing["comparable"] and missing["groups"]["default"]["passed"]
-        assert not check({"B5040020.TMP":b""})["comparable"]
+        assert not check({"B6000020.TMP":b""})["comparable"]
         assert not check(inputs=receipts[::-1])["comparable"]
         for at,x in [(0,bs),(3,bb),(1,"0"),(1,"32769"),(2,"GGGGGGGG"),(5,"123")]:
             rec=list(receipts[0]);rec[at]=x
@@ -74,7 +74,7 @@ def run(folder):
         bad=check(different,(receipts[0],receipt(bs,bb,{**src,**different})))
         assert all(g["passed"] for g in bad["groups"].values()) and not bad["same_rom"] and not bad["comparable"],bad
         # Same T batch, valid receipts and previous relationship, but not independent.
-        overlap={k:replace_field(src[k],"SESSION_SD_last",b"T5040019.TXT") for k in (bs,bb,br)}
+        overlap={k:replace_field(src[k],"SESSION_SD_last",b"T6000019.TXT") for k in (bs,bb,br)}
         bad=check(overlap,(receipts[0],receipt(bs,bb,{**src,**overlap})))
         assert not bad["separate_batches"] and not bad["comparable"]
         check()
@@ -109,7 +109,7 @@ def run(folder):
             assert result["manifest"][name]["status"]=="unreadable",result["manifest"].get(name)
             assert name in result["errors"]
             assert not compare_modes(path,*receipts)["comparable"]
-        newest="B5049999.TMP"
+        newest="B6009999.TMP"
         entry=folder82/newest
         entry.mkdir()
         blocked(folder82,newest)
@@ -184,11 +184,11 @@ def run(folder):
         save_summary(out,good)
         assert json.loads(out.read_text(encoding="utf8"))==good
         original=out.read_bytes()
-        for target in (out,z,Path(tmp)/"B5041234.TXT"):
+        for target in (out,z,Path(tmp)/"B6001234.TXT"):
             try: save_summary(target,good)
             except (FileExistsError,ValueError):pass
             else:raise AssertionError(target)
-        assert not (Path(tmp)/"B5041234.TXT").exists()
+        assert not (Path(tmp)/"B6001234.TXT").exists()
         assert out.read_bytes()==original and z.read_bytes()==before
         out2=Path(tmp)/"summary2.json"
         r=subprocess.run(cmd+["--save-summary",str(out2)],capture_output=True,text=True)

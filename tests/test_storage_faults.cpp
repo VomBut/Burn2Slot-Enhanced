@@ -123,9 +123,9 @@ static bool countedStore(const char* p,const std::string& b,const char** stage,i
 static void pairs(const std::string& dir,const std::string& body){
     fs::create_directory(dir);
     std::map<std::string,std::string> old={
-        {"B5040000.TXT",body+"old\nREPORT_END\n"},{"B5040001.TXT","cut"},
-        {"B5040002.TMP",std::string("a\0b",3)},{"R5040003.TXT","old copy"},
-        {"R5040004.TMP","busy"},{"S5049999.TXT",body}};
+        {"B6000000.TXT",body+"old\nREPORT_END\n"},{"B6000001.TXT","cut"},
+        {"B6000002.TMP",std::string("a\0b",3)},{"R6000003.TXT","old copy"},
+        {"R6000004.TMP","busy"},{"S6009999.TXT",body}};
     for(auto& [name,value]:old)std::ofstream(dir+name,std::ios::binary)<<value;
     auto intact=[&](){
         for(auto& [name,value]:old)assert(readFile(dir+name)==value);
@@ -134,17 +134,17 @@ static void pairs(const std::string& dir,const std::string& body){
         assert(count==old.size());
     };
     Receipt r;
-    racePath=dir+"B5040005.TXT";
+    racePath=dir+"B6000005.TXT";
     assert(writeNumbered(dir,body,r));
-    assert(r.name=="B5040006.TXT"&&r.attempts==1&&!r.firstError&&!r.error);
-    old["B5040005.TXT"]="other";
-    old["B5040006.TXT"]=old["R5040006.TXT"]=body;
+    assert(r.name=="B6000006.TXT"&&r.attempts==1&&!r.firstError&&!r.error);
+    old["B6000005.TXT"]="other";
+    old["B6000006.TXT"]=old["R6000006.TXT"]=body;
     intact();
-    racePath=dir+"R5040007.TXT";
+    racePath=dir+"R6000007.TXT";
     assert(!writeNumbered(dir,body,r)&&r.error==EEXIST&&r.attempts==1);
-    assert(!strcmp(r.stage,"backup R504"));
-    old["B5040007.TXT"]=body;
-    old["R5040007.TXT"]="other";
+    assert(!strcmp(r.stage,"backup R600"));
+    old["B6000007.TXT"]=body;
+    old["R6000007.TXT"]="other";
     intact();
     assert(!writeSuiteReport(dir,body,r)&&!r.attempts&&r.error==EEXIST);
     assert(!strcmp(r.stage,"no free name"));
@@ -171,7 +171,7 @@ static void qa16(const std::string& root,const std::string& body){
         auto expected=old;
         bool ok=false;
         if(next>=0){
-            char name[24];snprintf(name,sizeof name,"B504%04d.TXT",next);
+            char name[24];snprintf(name,sizeof name,"B600%04d.TXT",next);
             ok=saved&&r.name==name&&r.attempts==1&&storeCalls==2&&!r.error&&dirOpens==1&&dirCloses==1;
             expected[name]=body;name[0]='R';expected[name]=body;
         }else if(fail!=DirFault::None){
@@ -189,21 +189,21 @@ static void qa16(const std::string& root,const std::string& body){
         ++cases;if(!ok)++bad;
     };
     check("empty",{},0);
-    check("higher B TXT",{{"B5040007.TXT","older"}},8);
-    check("higher R TXT",{{"R5040009.TXT","older"}},10);
-    check("higher B TMP",{{"B5040020.TMP","pending"}},21);
-    check("higher R TMP",{{"R5040008.TMP","pending"}},9);
-    check("lowercase reservations",{{"b5040012.tmp","pending"},{"r5040015.txt","older"}},16);
-    check("missing low pair",{{"B5040002.TXT","old"},{"R5040002.TXT","old"},{"B5040004.TXT","new"},{"R5040004.TXT","new"}},5);
-    check("partial/empty highest",{{"B5040010.TXT",""},{"R5040005.TXT","cut"}},11);
-    check("foreign names ignored",{{"S5049999.TXT","a"},{"T5049999.TMP","t"},{"B3509999.TXT","foreign"},
-          {"B5049999.BAK","bak"},{"R50499Z9.TXT","bad"},{"B50412345.TXT","long"}},0);
-    check("last available",{{"R5049998.TMP","pending"}},9999);
-    check("B exhaustion",{{"B5049999.TXT","full"}},-1);
-    check("R exhaustion",{{"R5049999.TXT","full"}},-1);
-    check("B TMP exhaustion",{{"B5049999.TMP","pending"}},-1);
-    check("R TMP exhaustion",{{"R5049999.TMP","pending"}},-1);
-    const std::map<std::string,std::string> reserved={{"B5040008.TXT","earlier"},{"R5040009.TMP","pending"}};
+    check("higher B TXT",{{"B6000007.TXT","older"}},8);
+    check("higher R TXT",{{"R6000009.TXT","older"}},10);
+    check("higher B TMP",{{"B6000020.TMP","pending"}},21);
+    check("higher R TMP",{{"R6000008.TMP","pending"}},9);
+    check("lowercase reservations",{{"b6000012.tmp","pending"},{"r6000015.txt","older"}},16);
+    check("missing low pair",{{"B6000002.TXT","old"},{"R6000002.TXT","old"},{"B6000004.TXT","new"},{"R6000004.TXT","new"}},5);
+    check("partial/empty highest",{{"B6000010.TXT",""},{"R6000005.TXT","cut"}},11);
+    check("foreign names ignored",{{"S6009999.TXT","a"},{"T6009999.TMP","t"},{"B3509999.TXT","foreign"},
+          {"B6009999.BAK","bak"},{"R60099Z9.TXT","bad"},{"B60012345.TXT","long"}},0);
+    check("last available",{{"R6009998.TMP","pending"}},9999);
+    check("B exhaustion",{{"B6009999.TXT","full"}},-1);
+    check("R exhaustion",{{"R6009999.TXT","full"}},-1);
+    check("B TMP exhaustion",{{"B6009999.TMP","pending"}},-1);
+    check("R TMP exhaustion",{{"R6009999.TMP","pending"}},-1);
+    const std::map<std::string,std::string> reserved={{"B6000008.TXT","earlier"},{"R6000009.TMP","pending"}};
     check("directory open fault",reserved,-1,DirFault::Open);
     check("directory partial read fault",reserved,-1,DirFault::Read);
     check("directory close fault",reserved,-1,DirFault::Close);
@@ -251,8 +251,8 @@ int main(){
     Receipt receipt;
     fault=Fault::Zero;assert(!writeSuiteReport(dir,body,receipt));fault=Fault::None;
     assert(receipt.attempts==2&&receipt.error==EIO&&receipt.firstError==EIO);
-    assert(fs::file_size(dir+"S5040000.TXT")==0&&fs::file_size(dir+"S5040001.TXT")==0);
-    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S5040002.TXT");
+    assert(fs::file_size(dir+"S6000000.TXT")==0&&fs::file_size(dir+"S6000001.TXT")==0);
+    assert(writeSuiteReport(dir,body,receipt)&&receipt.name=="S6000002.TXT");
     pairs(dir+"pairs/",body);
     qa16(dir,body);
     fs::remove_all(root);

@@ -97,12 +97,20 @@ static bool waitSave(Bus& b,uint32_t a,uint8_t v,unsigned budget){
     while(budget--){if(b.readSave(a)==v&&b.readSave(a)==v)return true;}
     return false;
 }
-static bool eraseFlash(Bus& b,uint32_t size){
+static bool eraseFlashChip(Bus& b){
     cmd(b,0x80);cmd(b,0x10);
     if(!waitSave(b,0,0xff,0x1000000)){cmd(b,0xf0);return false;}
     cmd(b,0xf0);
+    return true;
+}
+static bool blankFlashWindow(Bus& b){
+    for(uint32_t a=0;a<SaveWindow;++a)if(b.readSave(a)!=0xff)return false;
+    return true;
+}
+static bool eraseFlash(Bus& b,uint32_t size){
+    if(!eraseFlashChip(b))return false;
     for(uint32_t off=0;off<size;off+=SaveWindow){if(size>SaveWindow)bank(b,off/SaveWindow);
-        for(uint32_t a=0;a<SaveWindow;++a)if(b.readSave(a)!=0xff){if(size>SaveWindow)bank(b,0);return false;}}
+        if(!blankFlashWindow(b)){if(size>SaveWindow)bank(b,0);return false;}}
     if(size>SaveWindow)bank(b,0);
     return true;
 }
@@ -128,7 +136,15 @@ SaveInfo testFlashSave(Bus& b,MemoryTest& t,Progress cb){
         ++t.passes;if(cb)cb("FLASH SAVE",p+1,passes);
         if(t.badBytes)break;
     }
-    if(size>SaveWindow)bank(b,0);
+    if(size>SaveWindow){
+        bank(b,0);
+        // Pass 7 distinguishes the physical banks across their full windows.
+        // A returned command is not evidence of a completed switch.
+        if(!t.badBytes&&t.passes==passes){
+            for(uint32_t a=0;a<SaveWindow;++a)mismatch(t,a,b.readSave(a),pattern(a,passes-1));
+            if(t.badBytes){t.reason="FLASH bank 0 return failed";return finish(t,SaveType::Unknown,id);}
+        }
+    }
     t.passed=t.badBytes==0&&t.passes==passes;t.reason=t.passed?"FLASH full test OK":"FLASH mismatches";
     return finish(t,size>SaveWindow?SaveType::Flash128K:SaveType::Flash64K,id);
 }
@@ -141,6 +157,26 @@ SaveInfo testSaveAuto(Bus& b,MemoryTest& t,Progress cb){
     if(id){t=MemoryTest{};t.attempted=true;t.reason="unsupported FLASH ID; stop";return finish(t,SaveType::Unknown,id);}
     return testSram(b,t,cb);
 }
+// Blank banks cannot authenticate a bank switch. After the ordinary erase,
+// place a witness in the selected bank 0, prove bank 1 entirely blank while
+// the witness distinguishes the two, then prove bank 0 is selected again.
+// Remove the witness with the supported chip erase without another bank
+// selection and verify the full current window. The other bank was already
+// proven blank and no program command touches it after that proof. This
+// relies on normal NOR erase semantics (erase cannot program bits to zero)
+// and the supported command mapping, not protection against arbitrary faults.
+static bool clearFlash128(Bus& b){
+    if(!eraseFlash(b,2*SaveWindow))return false;
+    if(b.readSave(0)!=0xff)return false;
+    cmd(b,0xa0);b.writeSave(0,0);
+    if(!waitSave(b,0,0,0x10000)){cmd(b,0xf0);return false;}
+    bank(b,1);
+    bool otherBlank=blankFlashWindow(b);
+    bank(b,0);
+    if(!otherBlank||b.readSave(0)!=0)return false;
+    // No further bank command after the distinguished return.
+    return eraseFlashChip(b)&&blankFlashWindow(b);
+}
 bool clearSave(Bus& b,const SaveInfo& s){
     if(!s.tested)return false;
     if(s.type==SaveType::Eeprom4K||s.type==SaveType::Eeprom64K)return clearEeprom(b,s.bytes);
@@ -149,7 +185,8 @@ bool clearSave(Bus& b,const SaveInfo& s){
         for(uint32_t a=0;a<SaveWindow;++a)if(b.readSave(a)!=0xff)return false;
         return true;
     }
-    if((s.type==SaveType::Flash64K||s.type==SaveType::Flash128K)&&flashSize(s.rawId)==s.bytes)return eraseFlash(b,s.bytes);
+    if(s.type==SaveType::Flash64K&&s.bytes==SaveWindow&&flashSize(s.rawId)==s.bytes)return eraseFlash(b,s.bytes);
+    if(s.type==SaveType::Flash128K&&s.bytes==2*SaveWindow&&flashSize(s.rawId)==s.bytes)return clearFlash128(b);
     return false;
 }
 }
