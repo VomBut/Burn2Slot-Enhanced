@@ -25,3 +25,5 @@ sh tests/run_write_gates.sh
 sh tests/run_nor_strategy.sh
 sh tests/run_rom_snapshot.sh
 sh tests/run_write_source.sh
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include -Itests arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp tests/test_write_source_identity.cpp -o "$build/test_write_source_identity"
+"$build/test_write_source_identity"

@@ -248,7 +248,7 @@ int main(){
     Cart ic=inspect(integrated,true);f=romFile(data);observed={};
     RomInfo actual;
     CHECK(quickProgramSramFromFile(integrated,ic,f,actual,countReads,observeQuick)&&ic.programmed&&ic.saveTest.passes==2&&integrated.bufferCount>3);
-    CHECK(actual.crc==r.crc&&initialReads==1&&rechecks==1);
+    CHECK(actual.crc==r.crc&&initialReads==1&&rechecks==2);
     expectQuick(QuickStage::ReadSD,QuickState::Passed);expectQuick(QuickStage::Detect,QuickState::Passed);
     CHECK(ic.romLimit==16*MiB&&!strcmp(ic.writeTrace.mode,"buffered")&&!ic.fullRomTest);
     CHECK(ic.timing.erases==129&&ic.timing.eraseMs==2580&&ic.timing.eraseBytes==129*128*KiB&&ic.norDisjointMarkers&&ic.norSecondPassNoErase==128);

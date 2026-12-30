@@ -143,7 +143,7 @@ static const char* sdCacheLabel(){
     return sdCacheBypass?tr("SD: без кэша DVM","SD: DVM cache off"):tr("SD: обычный кэш DVM","SD: default DVM cache");
 }
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.5.2\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.5.2\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.5.3\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.5.3\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -631,6 +631,8 @@ static void quickFinished(){
         tr("Запись: по словам","Write: word"));
     else if(!hasRom)iprintf("%s",tr("Ошибка ROM или SD","ROM or SD error"));
     else if(selected.rtcHint)iprintf("%s",tr("RTC: запись запрещена","RTC blocked"));
+    else if(cart.operation=="quick: source changed before preparation")
+        iprintf("%s",tr("ROM изменён / ошибка SD","ROM changed / SD error"));
     else if(cart.operation=="quick: no SAVE 32 MiB window blocked")
         iprintf("%s",tr("Без SAVE: 32 МиБ запрещено","No SAVE: 32 MiB blocked"));
     else if(selected.save.type!=SaveType::Sram&&!explicitNoSave(selected))
@@ -798,7 +800,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.5.2","B2S v0.5.2 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.5.3","B2S v0.5.3 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);
