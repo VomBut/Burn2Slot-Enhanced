@@ -553,6 +553,17 @@ static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progres
     if(romOnly&&std::min(c.cfi.bytes,c.profileMin)>=MaxRom){
         c.operation="quick: no SAVE 32 MiB window blocked";return false;
     }
+    // Confirm the selected file after detection, before destructive SAVE/NOR
+    // preparation. Keep the later programRomImpl recheck and final VERIFY:
+    // the SD source can still change after this checkpoint.
+    const auto re=analyzeRom(fp,cb,"CHECK ROM",stop);
+    if(stopWrite(stop)){
+        c.romTest.passed=false;c.operation="write cancelled";return false;
+    }
+    if(!quickFileEligible(re)||re.bytes!=r.bytes||re.crc!=r.crc||
+       re.save.type!=r.save.type||re.save.bytes!=r.save.bytes){
+        c.romTest.passed=false;c.operation="quick: source changed before preparation";return false;
+    }
     stage(QuickStage::File,QuickState::Passed);
     if(romOnly){
         c.save={};c.saveTest={};c.saveTrace={};c.saveTrace.mode="skipped: ROM has no SAVE";
@@ -606,12 +617,10 @@ bool quickProgramSram(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progress cb,Quick
     c.programmed=false;c.writeTrace={};c.saveTrace={};c.operation="quick: preflight rejected";
     if(observer)observer(QuickStage::File,QuickState::Running);
     if(!fp||!canTestNor(c)||!quickFileEligible(r)||r.bytes>c.romLimit)return false;
-    auto re=analyzeRom(fp,cb,"CHECK ROM");
-    if(!quickFileEligible(re)||re.bytes!=r.bytes||re.crc!=r.crc||re.save.type!=r.save.type||re.save.bytes!=r.save.bytes)return false;
     return quickProgramChecked(b,c,fp,r,cb,observer);
 }
-// UI path: read and classify the actual file once before any active scan.
-// The later programRom() still revalidates source CRC and length.
+// UI path: classify before the active scan, recheck before preparation,
+// and revalidate again in programRomImpl before programming.
 bool quickProgramSramFromFile(Bus& b,Cart& c,FILE* fp,RomInfo& result,Progress cb,QuickObserver observer,QuickDetect detect,WriteStop* stop,NorProgress detail){
     c.timing.prep={};c.session.saveInit={};
     auto stage=[&](QuickStage n,QuickState state){if(observer)observer(n,state);};
