@@ -39,9 +39,9 @@ struct MeterBus:FakeBus{
     }
     unsigned damageAt=0;
     uint32_t damageWord=0;
-    MeterBus():FakeBus(16*MiB){
+    explicit MeterBus(uint32_t cap=16*MiB):FakeBus(cap){
         maker=1;device=0x227e;ext1=0x2221;ext2=0x2201;
-        cfiTable(cfi,24);
+        cfiTable(cfi,cap==MaxRom?25:24);
     }
     uint16_t readRom(uint32_t w) override{
         ++reads;return FakeBus::readRom(w);
@@ -85,6 +85,35 @@ static void checkSpan(){
     assert(!compareRomWords(1,0xffffffffu,nullptr,forbidden));
     assert(!compareRomWords(0,0,nullptr,forbidden));
 }
+// Observe each individual read across unrolled groups, tails and the
+// final address in the full GBA ROM window. No post-fault read is allowed.
+static void checkSpanTails(){
+    for(uint32_t words=1;words<=13;++words){
+        const uint32_t base=MaxRom/2-words;
+        std::vector<uint16_t> expected(words);
+        for(uint32_t i=0;i<words;++i)expected[i]=uint16_t(0x1234u+i);
+        for(uint32_t bad=0;bad<=words;++bad){
+            uint32_t calls=0;
+            auto blank=[&](uint32_t w){
+                assert(w==base+calls&&calls<words&&calls<=bad);
+                return uint16_t(calls++==bad?0xfffe:0xffff);
+            };
+            assert(compareRomWords(base,words,nullptr,blank)==(bad==words));
+            assert(calls==std::min(words,bad+1));
+            calls=0;MarkerFailure f{0,0};
+            auto marked=[&](uint32_t w){
+                assert(w==base+calls&&calls<words&&calls<=bad);
+                auto i=calls++;return uint16_t(expected[i]^(i==bad?0x8000:0));
+            };
+            assert(compareMarkerWords(base,words,expected.data(),f,marked)==(bad==words));
+            assert(calls==std::min(words,bad+1));
+            if(bad<words)assert(f.offset==bad&&f.actual==uint16_t(expected[bad]^0x8000));
+            else assert(f.offset==0xffffffffu);
+        }
+    }
+    puts("PASS M04-01: 104 span cases per path, exact read order/tails/faults at 32 MiB boundary");
+}
+
 static void prepCost(const char* file,unsigned size){
     MeterBus device;device.direct=true;
     auto c=inspect(device,true);
@@ -120,6 +149,32 @@ static void prepCost(const char* file,unsigned size){
     fclose(fp);
     printf("prep bytes=%u crc=%08X reads=%llu prepErases=%u allErases=%u writes=%u\n",
            size,rom.crc,(unsigned long long)prepReads,prepErases,device.erasures,device.romWrites);
+}
+
+// Exercise the maximum allowed GBA ROM size on a known 32 MiB synthetic
+// SRAM configuration. This does not extend any hardware-write whitelist.
+static void checkMaxRom(){
+    MeterBus device(MaxRom);device.direct=true;
+    auto c=inspect(device,true);
+    assert(c.cfi.bytes==MaxRom&&c.profileMin==MaxRom&&canTestNor(c));
+    std::vector<uint8_t> bytes(MaxRom);
+    for(uint32_t i=0;i<MaxRom;++i)bytes[i]=uint8_t(1+i%251);
+    header(bytes);memcpy(bytes.data()+512,"SRAM_V113",9);
+    FILE* fp=romFile(bytes);RomInfo r;
+    assert(quickProgramSramFromFile(device,c,fp,r,nullptr));
+    assert(r.bytes==MaxRom&&c.programmed&&c.romLimit==MaxRom&&!c.capacityUncertain);
+    auto rb=compareRom(device,c,fp,r,nullptr);
+    assert(rb.complete&&rb.passed&&rb.checkedBytes==MaxRom&&rb.cartCrc==r.crc);
+    for(uint32_t i=0;i<MaxRom/2;++i)
+        assert(device.rom[i]==uint16_t(bytes[2*i]|(uint16_t(bytes[2*i+1])<<8)));
+    // One extra byte must be rejected before any cart/SAVE command.
+    assert(fseek(fp,0,SEEK_END)==0&&fputc(0x42,fp)!=EOF&&fflush(fp)==0);
+    auto writes=device.romWrites,saveWrites=device.saveWrites,erases=device.erasures;
+    RomInfo tooLarge;
+    assert(!quickProgramSramFromFile(device,c,fp,tooLarge,nullptr)&&!tooLarge.ok);
+    assert(device.romWrites==writes&&device.saveWrites==saveWrites&&device.erasures==erases);
+    fclose(fp);
+    printf("PASS M04-01: 32 MiB SRAM full ROM readback=%u CRC=%08X; 32 MiB+1 rejected before write\n",r.bytes,r.crc);
 }
 
 static void checkMarkers(){
@@ -233,6 +288,8 @@ static void checkPrepClock(){
 int main(int argc,char** argv){
     checkNorProgress();
     checkPrepClock();
+    checkSpanTails();
+    checkMaxRom();
     assert(argc==1||argc==3);
     prepCost(argc==3?argv[1]:nullptr,56584);
     prepCost(argc==3?argv[2]:nullptr,8*MiB);
