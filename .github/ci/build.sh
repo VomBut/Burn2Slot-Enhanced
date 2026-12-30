@@ -17,6 +17,7 @@ case "$mode" in
     (cd "$out" && sha256sum *.nds *.gba > SHA256SUMS)
     ;;
   release)
+    bash .github/ci/models.sh
     git archive --format=zip --prefix=Burn2Slot_Enhanced/ -o "$out/source.zip" HEAD -- . ':!releases' ':!.github'
     (cd "$out" && sha256sum source.zip > SHA256SUMS)
     hash=$(cut -d ' ' -f1 "$out/SHA256SUMS")
