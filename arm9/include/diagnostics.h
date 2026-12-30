@@ -15,7 +15,15 @@ template<class ReadWord>
 inline bool compareRomWords(uint32_t start,uint32_t words,const uint8_t* expected,ReadWord read){
     if(!words||start>=MaxRom/2||words>MaxRom/2-start)return false;
     if(!expected){
-        for(uint32_t i=0;i<words;++i)if(read(start+i)!=0xffff)return false;
+        // Four sequential samples per loop; each mismatch short-circuits
+        // before any subsequent volatile/cart read. The tail is scalar.
+        uint32_t i=0;
+        const uint32_t bulk=words&~3u;
+        for(;i<bulk;i+=4){
+            if(read(start+i)!=0xffff||read(start+i+1)!=0xffff||
+               read(start+i+2)!=0xffff||read(start+i+3)!=0xffff)return false;
+        }
+        for(;i<words;++i)if(read(start+i)!=0xffff)return false;
     }else{
         for(uint32_t i=0;i<words;++i){
             const uint16_t want=uint16_t(expected[2*i])|(uint16_t(expected[2*i+1])<<8);
@@ -31,10 +39,16 @@ inline bool compareMarkerWords(uint32_t start,uint32_t words,const uint16_t* exp
                                MarkerFailure& failure,ReadWord read){
     failure={};
     if(!expected||!words||start>=MaxRom/2||words>MaxRom/2-start)return false;
-    for(uint32_t i=0;i<words;++i){
+    auto match=[&](uint32_t i){
         const uint16_t got=read(start+i);
         if(got!=expected[i]){failure={i,got};return false;}
-    }
+        return true;
+    };
+    uint32_t i=0;
+    const uint32_t bulk=words&~3u;
+    for(;i<bulk;i+=4)
+        if(!match(i)||!match(i+1)||!match(i+2)||!match(i+3))return false;
+    for(;i<words;++i)if(!match(i))return false;
     return true;
 }
 class Bus {

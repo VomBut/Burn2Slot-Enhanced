@@ -22,11 +22,11 @@ def run(folder):
         root = Path(tmp)
         sd = root / "sd"
         sd.mkdir()
-        ignored = {"game.gba": b"rom", "game.sav": b"save", "S3410000.TXT": b"old", "secret.txt": b"private"}
+        ignored = {"game.gba": b"rom", "game.sav": b"save", "S3410000.TXT": b"old", "S3530000.TXT": b"previous version", "secret.txt": b"private"}
         for name, data in {**src, **ignored}.items():
             (sd / name).write_bytes(data)
         (sd / "nested").mkdir()
-        (sd / "nested" / "S3539990.TXT").write_bytes(b"nested")
+        (sd / "nested" / "S4009990.TXT").write_bytes(b"nested")
         note = root / "note.txt"
         note.write_bytes("Квитанции — синтетический тест\n".encode())
         z = root / "result.zip"
@@ -44,14 +44,14 @@ def run(folder):
             assert json.loads(a.read("intake_manifest.json")) == m
         def rec(s, b):
             return s, len(src[s]), crc(src[s]), b, len(src[b]), crc(src[b])
-        assert compare_modes(z, rec("S3530002.TXT", "B3530001.TXT"),
-                             rec("S3530000.TXT", "B3530000.TXT"))["comparable"]
+        assert compare_modes(z, rec("S4000002.TXT", "B4000001.TXT"),
+                             rec("S4000000.TXT", "B4000000.TXT"))["comparable"]
         # QA-19: a collector read failure must not disappear from the
         # analyzer, especially for the latest TMP reservation.
         def comparison(path):
-            return compare_modes(path, rec("S3530002.TXT", "B3530001.TXT"),
-                                 rec("S3530000.TXT", "B3530000.TXT"))
-        bad_name = "B3530002.TMP"
+            return compare_modes(path, rec("S4000002.TXT", "B4000001.TXT"),
+                                 rec("S4000000.TXT", "B4000000.TXT"))
+        bad_name = "B4000002.TMP"
         (sd / bad_name).write_bytes(b"unreadable newest attempt")
         real_snapshot = collector.snapshot
         def fail_latest(path, limit):
@@ -63,8 +63,8 @@ def run(folder):
             meta = capture(sd, partial)
         assert meta["capture_status"] == "PARTIAL"
         r = audit(partial)
-        assert r["highest_attempt"] == "B3530002.TXT"
-        assert r["pair"] == "B3530002.TXT" and bad_name in r["errors"]
+        assert r["highest_attempt"] == "B4000002.TXT"
+        assert r["pair"] == "B4000002.TXT" and bad_name in r["errors"]
         assert r["manifest"][bad_name]["status"] == "unreadable"
         assert "intake_manifest.json" in r["errors"]
         assert not comparison(partial)["comparable"]
@@ -88,10 +88,10 @@ def run(folder):
             return json.loads(json.dumps(m))
         assert comparison(variant("qa19_legacy", with_manifest=False))["comparable"]
         assert comparison(z)["comparable"]
-        missing = variant("qa19_missing", omitted=("B3530001.TXT",))
+        missing = variant("qa19_missing", omitted=("B4000001.TXT",))
         r = audit(missing)
-        assert r["manifest"]["B3530001.TXT"]["status"] == "unreadable"
-        assert "B3530001.TXT" in r["errors"] and not comparison(missing)["comparable"]
+        assert r["manifest"]["B4000001.TXT"]["status"] == "unreadable"
+        assert "B4000001.TXT" in r["errors"] and not comparison(missing)["comparable"]
         bad_hash = altered()
         bad_hash["files"][0]["sha256"] = "0" * 64
         assert not comparison(variant("qa19_hash", metadata=bad_hash))["comparable"]
@@ -107,7 +107,7 @@ def run(folder):
         unlisted["files"].pop()
         assert not comparison(variant("qa19_unlisted", metadata=unlisted))["comparable"]
         wrong = altered()
-        wrong["files"].append({"name": "../B3539999.TMP", "status": "not_captured"})
+        wrong["files"].append({"name": "../B4009999.TMP", "status": "not_captured"})
         assert "intake_manifest.json" in audit(variant("qa19_bad_name", metadata=wrong))["errors"]
         invalid_status = altered()
         invalid_status["files"][0]["status"] = "unknown"
@@ -130,7 +130,7 @@ def run(folder):
 
         # QA-23: single-file snapshots do not prove that the directory
         # membership and metadata stayed unchanged over the whole capture.
-        newest = "B3539999.TMP"
+        newest = "B4009999.TMP"
         for action in ("new", "delete", "change", "replace", "rename", "stat", "enumerate", "folder_swap", "cap_new", "unrelated", "stable"):
             changing = root / ("qa23_" + action)
             changing.mkdir()
@@ -236,11 +236,11 @@ def run(folder):
         assert link.is_symlink() and not (root / "target.zip").exists()
         assert before == z.read_bytes() and not (sd / "new.zip").exists() and not (sd / "nested" / "new.zip").exists()
         # Preserve empty TXT, truncated TMP, and report above analyzer's per-file limit.
-        extra = {"R3539990.TXT": b"", "S3539991.TMP": b"broken\x00", "B3539992.TXT": b"x" * 32769}
+        extra = {"R4009990.TXT": b"", "S4009991.TMP": b"broken\x00", "B4009992.TXT": b"x" * 32769}
         for k, v in extra.items():
             (sd / k).write_bytes(v)
-        (sd / "B3539993.TXT").mkdir()
-        (sd / "R3539994.TXT").symlink_to(sd / "game.sav")
+        (sd / "B4009993.TXT").mkdir()
+        (sd / "R4009994.TXT").symlink_to(sd / "game.sav")
         bad = root / "partial.zip"
         m = capture(sd, bad)
         assert m["capture_status"] == "PARTIAL" and len(m["issues"]) == 2
@@ -248,19 +248,19 @@ def run(folder):
             assert set(a.namelist()) == set(src) | set(extra) | {"intake_manifest.json"}
             for k, v in extra.items():
                 assert a.read(k) == v
-            assert {x["name"] for x in m["files"] if x["status"] == "not_captured"} == {"B3539993.TXT", "R3539994.TXT"}
+            assert {x["name"] for x in m["files"] if x["status"] == "not_captured"} == {"B4009993.TXT", "R4009994.TXT"}
         for k,v in {**src, **ignored, **extra}.items():
             assert (sd / k).read_bytes() == v
-        assert (sd / "nested" / "S3539990.TXT").read_bytes() == b"nested"
+        assert (sd / "nested" / "S4009990.TXT").read_bytes() == b"nested"
         # Case-only collision is retained but warned, not silently overwritten (POSIX).
         small = root / "small"
         small.mkdir()
-        (small / "s3531234.txt").write_bytes(b"lower")
-        (small / "S3531234.TXT").write_bytes(b"upper")
+        (small / "s4001234.txt").write_bytes(b"lower")
+        (small / "S4001234.TXT").write_bytes(b"upper")
         casezip = root / "case.zip"
         assert capture(small, casezip)["capture_status"] == "PARTIAL"
         with ZipFile(casezip) as a:
-            assert a.read("s3531234.txt") == b"lower" and a.read("S3531234.TXT") == b"upper"
+            assert a.read("s4001234.txt") == b"lower" and a.read("S4001234.TXT") == b"upper"
         # No reports is useful partial evidence, including a CLI exit code.
         empty = root / "empty"
         empty.mkdir()
@@ -275,14 +275,14 @@ def run(folder):
         # Oversized report is explicitly recorded as not captured without reading it.
         huge = root/"huge"
         huge.mkdir()
-        with (huge/"S3530000.TXT").open("wb") as f:
+        with (huge/"S4000000.TXT").open("wb") as f:
             f.truncate(32*1024*1024+1)
         m=capture(huge,root/"huge.zip")
-        assert m["capture_status"]=="PARTIAL" and m["files"]==[{"name":"S3530000.TXT","status":"not_captured"}]
+        assert m["capture_status"]=="PARTIAL" and m["files"]==[{"name":"S4000000.TXT","status":"not_captured"}]
         # Successful CLI with no notes.
         clean = root/"clean"
         clean.mkdir()
-        (clean/"S3531234.TXT").write_bytes(b"")
+        (clean/"S4001234.TXT").write_bytes(b"")
         r=subprocess.run(cmd[:3]+[str(clean),str(root/"clean.zip")],capture_output=True)
         assert r.returncode==0
     print("PASS REL-02: 26 exact host reports + analyzer compatibility, empty/TMP/oversized, partial/no files, links, duplicate names, no overwrite/source edits, CLI 0/1/2")
