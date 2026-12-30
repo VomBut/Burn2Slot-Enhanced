@@ -50,35 +50,35 @@ int main(int argc,char** argv){
         assert(t.sdPassed&&t.sdVerified==10&&t.priorValid&&t.priorCrc==crc);
         assert(!strcmp(t.sdStage,"previous batch verified")&&!t.priorSummary.empty());
     };
-    suite(1,"S6000000.TXT");
-    valid("S6000000.TXT","T6000009.TXT",1);
+    suite(1,"S6010000.TXT");
+    valid("S6010000.TXT","T6010009.TXT",1);
     // A gap in S numbering is legal. Newer unrelated T files must be ignored.
-    std::ofstream(dir+"S6000001.TMP")<<"busy";
-    auto body=suite(2,"S6000002.TXT");
+    std::ofstream(dir+"S6010001.TMP")<<"busy";
+    auto body=suite(2,"S6010002.TXT");
     Receipt r;unsigned count=0;
     assert(sdBatch(dir,true,r,count)&&count==10);
-    auto good=[&](){valid("S6000002.TXT","T6000019.TXT",2);};
+    auto good=[&](){valid("S6010002.TXT","T6010019.TXT",2);};
     good();
     auto broken=[&](int code){
         assert(!reviewSuite(dir,t)&&!t.sdPassed&&t.priorValid&&t.sdVerified==3);
-        assert(t.priorName=="S6000002.TXT"&&t.sdFile=="T6000013.TXT");
+        assert(t.priorName=="S6010002.TXT"&&t.sdFile=="T6010013.TXT");
         assert(!strcmp(t.sdStage,"previous test file")&&t.sdError==code);
     };
-    auto file=dir+"T6000013.TXT";
+    auto file=dir+"T6010013.TXT";
     fs::rename(file,file+".bak");
     broken(ENOENT);
-    fs::copy_file(dir+"T6000003.TXT",file);
+    fs::copy_file(dir+"T6010003.TXT",file);
     broken(EIO);
     fs::remove(file);
     fs::rename(file+".bak",file);
     auto rejected=[&](const std::string& text,const char* stage,int code){
         auto save=[&](const std::string& s){
-            std::ofstream out(dir+"S6000002.TXT",std::ios::binary);
+            std::ofstream out(dir+"S6010002.TXT",std::ios::binary);
             out<<s;out.close();assert(out);
         };
         good();t.priorMatched=true;
         save(text);
-        assert(!reviewSuite(dir,t)&&t.priorName=="S6000002.TXT");
+        assert(!reviewSuite(dir,t)&&t.priorName=="S6010002.TXT");
         assert(!strcmp(t.sdStage,stage)&&t.sdError==code);
         assert(!t.sdPassed&&!t.sdVerified&&!t.priorValid&&!t.priorMatched);
         assert(t.priorSummary.empty()&&t.sdFile.empty()&&!t.priorBytes&&!t.priorCrc);
@@ -91,13 +91,13 @@ int main(int argc,char** argv){
     rejected(change(body,"SESSION_SD_stage","create"),"inconsistent stages",EINVAL);
     rejected(change(body,"READBACK_attempted","0"),"inconsistent stages",EINVAL);
     rejected(change(body,"READBACK_first_bad","00000001"),"inconsistent stages",EINVAL);
-    rejected(change(body,"SESSION_SD_last","T6000018.TXT"),"bad batch ID",EINVAL);
+    rejected(change(body,"SESSION_SD_last","T6010018.TXT"),"bad batch ID",EINVAL);
     rejected(change(body,"ROM_crc","invalid"),"previous incomplete",EINVAL);
     rejected(change(body,"SD_cache_mode","invalid"),"previous cache mode",EINVAL);
     rejected(change(change(body,"SD_cache_mode","bypass"),"SESSION_mode","suite_write"),"previous cache mode",EINVAL);
-    std::ofstream(dir+"S6000002.TXT")<<change(body,"SD_cache_mode","bypass");
+    std::ofstream(dir+"S6010002.TXT")<<change(body,"SD_cache_mode","bypass");
     good();assert(t.priorSummary.find("PREVIOUS_SD_cache_mode=bypass\n")!=std::string::npos);
-    std::ofstream(dir+"S6000002.TXT")<<body;
+    std::ofstream(dir+"S6010002.TXT")<<body;
     good();
     // SD-04: old S directory length survives but data becomes a prefix of Y.
     static std::string prior;
@@ -118,7 +118,7 @@ int main(int argc,char** argv){
     bool saved=writeNumbered(dir,review,r,inject,&t);
     assert(fs::file_size(prior)==body.size());
     assert(!saved&&r.error==EIO&&!strcmp(r.stage,"S after B"));
-    assert(calls==1&&!fs::exists(dir+"R6000000.TXT"));
+    assert(calls==1&&!fs::exists(dir+"R6010000.TXT"));
     assert(!writeNumbered(dir,review,r,inject,&t)&&calls==1&&!strcmp(r.stage,"S before B"));
     auto restore=[&](){std::ofstream(prior,std::ios::binary)<<body;};
     restore();calls=0;damage=2;
@@ -143,47 +143,47 @@ int main(int argc,char** argv){
         std::ifstream f(dir+name,std::ios::binary);assert(f);
         return std::string(std::istreambuf_iterator<char>(f),{});
     };
-    tmpWrite("S6000007.TMP",body);
+    tmpWrite("S6010007.TMP",body);
     bool reviewedTemp=reviewSuite(dir,t);
-    qa15("higher S TMP",!reviewedTemp&&!t.priorValid&&!t.sdPassed&&!t.sdVerified&&t.priorName=="S6000007.TXT"&&
-         !strcmp(t.sdStage,"previous temporary")&&t.sdError==EEXIST&&tmpRead("S6000007.TMP")==body);
-    fs::remove(dir+"S6000007.TMP");
-    tmpWrite("S6000002.TMP",body);
+    qa15("higher S TMP",!reviewedTemp&&!t.priorValid&&!t.sdPassed&&!t.sdVerified&&t.priorName=="S6010007.TXT"&&
+         !strcmp(t.sdStage,"previous temporary")&&t.sdError==EEXIST&&tmpRead("S6010007.TMP")==body);
+    fs::remove(dir+"S6010007.TMP");
+    tmpWrite("S6010002.TMP",body);
     reviewedTemp=reviewSuite(dir,t);
-    qa15("same S TMP and TXT",!reviewedTemp&&!t.priorValid&&!t.sdPassed&&t.priorName=="S6000002.TXT"&&
-         !strcmp(t.sdStage,"previous temporary")&&tmpRead("S6000002.TXT")==body);
-    fs::remove(dir+"S6000002.TMP");
-    good();qa15("older S TMP allowed",t.priorName=="S6000002.TXT");
-    tmpWrite("S6000006.tmp",body);
+    qa15("same S TMP and TXT",!reviewedTemp&&!t.priorValid&&!t.sdPassed&&t.priorName=="S6010002.TXT"&&
+         !strcmp(t.sdStage,"previous temporary")&&tmpRead("S6010002.TXT")==body);
+    fs::remove(dir+"S6010002.TMP");
+    good();qa15("older S TMP allowed",t.priorName=="S6010002.TXT");
+    tmpWrite("S6010006.tmp",body);
     reviewedTemp=reviewSuite(dir,t);
-    qa15("lowercase higher S TMP",!reviewedTemp&&!t.priorValid&&t.priorName=="S6000006.TXT");
-    fs::remove(dir+"S6000006.tmp");
-    tmpWrite("T6000045.TMP","pending");
+    qa15("lowercase higher S TMP",!reviewedTemp&&!t.priorValid&&t.priorName=="S6010006.TXT");
+    fs::remove(dir+"S6010006.tmp");
+    tmpWrite("T6010045.TMP","pending");
     bool batch=sdBatch(dir,false,r,count);
-    qa15("higher T TMP",!batch&&count==0&&r.name=="T6000045.TXT"&&!strcmp(r.stage,"SD temporary")&&r.error==EEXIST);
-    good();qa15("explicit linked T unchanged",t.priorValid&&t.sdFile=="T6000019.TXT");
-    fs::remove(dir+"T6000045.TMP");
-    tmpWrite("T6000023.TMP","pending");
+    qa15("higher T TMP",!batch&&count==0&&r.name=="T6010045.TXT"&&!strcmp(r.stage,"SD temporary")&&r.error==EEXIST);
+    good();qa15("explicit linked T unchanged",t.priorValid&&t.sdFile=="T6010019.TXT");
+    fs::remove(dir+"T6010045.TMP");
+    tmpWrite("T6010023.TMP","pending");
     batch=sdBatch(dir,false,r,count);
-    qa15("same T batch TMP and TXT",!batch&&count==0&&r.name=="T6000023.TXT"&&!strcmp(r.stage,"SD temporary")&&
-         tmpRead("T6000023.TMP")=="pending");
-    fs::remove(dir+"T6000023.TMP");
-    assert(sdBatch(dir,false,r,count)&&count==10);qa15("clean latest T",r.name=="T6000029.TXT");
-    tmpWrite("S6000007.TMP",body);
+    qa15("same T batch TMP and TXT",!batch&&count==0&&r.name=="T6010023.TXT"&&!strcmp(r.stage,"SD temporary")&&
+         tmpRead("T6010023.TMP")=="pending");
+    fs::remove(dir+"T6010023.TMP");
+    assert(sdBatch(dir,false,r,count)&&count==10);qa15("clean latest T",r.name=="T6010029.TXT");
+    tmpWrite("S6010007.TMP",body);
     bool storedSuite=writeSuiteReport(dir,body,r);
-    qa15("new S after reserved higher attempt",storedSuite&&r.name=="S6000008.TXT"&&tmpRead("S6000007.TMP")==body);
-    fs::remove(dir+"S6000007.TMP");
-    tmpWrite("T6000045.TMP","pending");
+    qa15("new S after reserved higher attempt",storedSuite&&r.name=="S6010008.TXT"&&tmpRead("S6010007.TMP")==body);
+    fs::remove(dir+"S6010007.TMP");
+    tmpWrite("T6010045.TMP","pending");
     batch=sdBatch(dir,true,r,count);
-    qa15("new T batch after reserved higher attempt",batch&&count==10&&r.name=="T6000059.TXT"&&tmpRead("T6000045.TMP")=="pending");
-    fs::remove(dir+"T6000045.TMP");
+    qa15("new T batch after reserved higher attempt",batch&&count==10&&r.name=="T6010059.TXT"&&tmpRead("T6010045.TMP")=="pending");
+    fs::remove(dir+"T6010045.TMP");
     // Exhaustion must not silently reuse a lower index or older completed batch.
-    tmpWrite("S6009999.TMP","pending");
+    tmpWrite("S6019999.TMP","pending");
     storedSuite=writeSuiteReport(dir,body,r);
-    qa15("S numbering exhausted",!storedSuite&&r.error==EEXIST&&tmpRead("S6009999.TMP")=="pending");
-    tmpWrite("T6009999.TMP","pending");
+    qa15("S numbering exhausted",!storedSuite&&r.error==EEXIST&&tmpRead("S6019999.TMP")=="pending");
+    tmpWrite("T6019999.TMP","pending");
     batch=sdBatch(dir,true,r,count);
-    qa15("T numbering exhausted",!batch&&count==0&&r.error==ENOSPC&&tmpRead("T6009999.TMP")=="pending");
+    qa15("T numbering exhausted",!batch&&count==0&&r.error==ENOSPC&&tmpRead("T6019999.TMP")=="pending");
     printf("QA-15 DS: %u cases; %u unexpected results\n",qa15cases,qa15bad);
     assert(!qa15bad);
     puts("PASS SD-04: S before B, same-size Y prefix after B/R, missing S, clean pair");

@@ -44,10 +44,14 @@ static SaveInfo testSramPasses(Bus& b,MemoryTest& t,Progress cb,bool quick,uint3
         return quick?uint8_t((a^(a>>8)^0x5a)^(p?0xff:0)):pattern(a,p);
     };
     for(unsigned p=0;p<passes;++p){
-        if(stopWrite(stop)){t.reason="SAVE cancelled";return finish(t,SaveType::Unknown);}
+        if(stopWrite(stop)){t.reason=t.badBytes?"SRAM/FRAM mismatches":"SAVE cancelled";return finish(t,SaveType::Unknown);}
         for(uint32_t a=0;a<cap;++a)b.writeSave(a,value(a,p));
         for(uint32_t a=0;a<SaveWindow;++a)mismatch(t,a,b.readSave(a),value(a%cap,p));
         ++t.passes;if(cb)cb(quick?"SAVE QUICK":"SAVE",p+1,passes);
+        // The completion callback can observe B even on the last pass.
+        // Do not certify a cancelled test; keep any observed mismatch as
+        // the primary failure while acknowledging the stop request.
+        if(stopWrite(stop)){t.reason=t.badBytes?"SRAM/FRAM mismatches":"SAVE cancelled";return finish(t,SaveType::Unknown);}
     }
     t.passed=t.badBytes==0;t.reason=t.passed?(quick?"SRAM/FRAM quick two passes OK":"SRAM/FRAM six passes OK"):"SRAM/FRAM mismatches";
     return finish(t,SaveType::Sram);
@@ -74,7 +78,12 @@ SaveInfo testSramAdaptive(Bus& b,MemoryTest& t,SaveTrace& trace,Progress cb,Writ
     if(cb)cb("SAVE RECHECK",0,2);
     auto confirmed=testSramPasses(b,repeat,cb,true,cap,stop);
     trace.repeatPassed=confirmed.tested&&confirmed.bytes==cap;
-    if(!trace.repeatPassed){t=repeat;t.passed=false;t.reason="SRAM quick recheck failed; stop";return finish(t,SaveType::Unknown);}
+    if(!trace.repeatPassed){
+        trace.mode="extended + recheck failed";
+        // Retain cancellation, changed geometry, address-probe failure or
+        // exact mismatch evidence rather than replacing the recorded cause.
+        t=repeat;t.passed=false;return finish(t,SaveType::Unknown);
+    }
     trace.mode="extended + recheck";
     t.reason="SRAM/FRAM full + quick recheck OK";
     result.source=t.reason;return result;
