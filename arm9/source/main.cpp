@@ -143,7 +143,7 @@ static const char* sdCacheLabel(){
     return sdCacheBypass?tr("SD: без кэша DVM","SD: DVM cache off"):tr("SD: обычный кэш DVM","SD: default DVM cache");
 }
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.5.0\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.5.0\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.5.1\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.5.1\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -621,7 +621,9 @@ static void quickFinished(){
             iprintf("\x1b[10;0H%s",tr("Файл изменился на SD","SD source changed"));
         else if(cart.readback.badBytes)
             iprintf(tr("\x1b[10;0HПервое отличие: %08lX","\x1b[10;0HFirst mismatch: %08lX"),(unsigned long)cart.readback.firstBad);
-    }else if(writeStop.stopped&&!strcmp(cart.timing.prep.status,"cancelled"))showNorStop();
+    }else if(cart.readback.attempted&&!cart.readback.passed&&!writeStop.stopped)
+        iprintf("%s",tr("Сбой сверки после записи","Post-write compare failed"));
+    else if(writeStop.stopped&&!strcmp(cart.timing.prep.status,"cancelled"))showNorStop();
     else if(strcmp(mode,"not started"))iprintf("%s",
         !strcmp(mode,"buffered")?tr("Запись: буферная","Write: buffered"):
         !strcmp(mode,"buffer then word")?tr("Запись: буфер -> слова","Write: buffer -> word"):
@@ -638,6 +640,8 @@ static void quickFinished(){
         iprintf("\x1b[12;0H                                \x1b[12;0H%s (%d)",tr("Ошибка закрытия ROM","ROM close error"),cart.session.sourceCloseError);
     iprintf("\x1b[13;0H                                \x1b[13;0H%s",success?tr("Все этапы выполнены","All stages passed"):tr("Есть незавершённые этапы","Some stages did not pass"));
     iprintf("\x1b[14;0H                                \x1b[14;0H%s",writesCart(runMode)?tr("Холодный старт: отдельно","Cold boot: separate test"):tr("ROM и SAVE не изменялись","ROM and SAVE unchanged"));
+    if(writesCart(runMode)&&cart.readback.attempted&&!cart.readback.passed&&!writeStop.stopped)
+        iprintf("\x1b[14;0H                                \x1b[14;0H%s",tr("ROM: нужен новый NOR-тест","ROM: new NOR test required"));
     if(writesCart(runMode))iprintf("\x1b[15;0H                                \x1b[15;0H%s",explicitNoSave(selected)?tr("SAVE: игре не нужен","SAVE not required by game"):tr("SAVE в игре: отдельно","In-game save: separate test"));
     if(writesCart(runMode)&&writeStop.stopped){
         iprintf("\x1b[13;0H                                \x1b[13;0H%s",cart.session.saveInit.failed()?tr("Ошибка SAVE; нажата B","SAVE failed; B pressed"):tr("Остановлено кнопкой B","Stopped by B"));
@@ -719,6 +723,16 @@ static void runSession(SessionMode mode){
             cart.readback=compareRom(bus,cart,f,selected,quickProgress,write?&writeStop:nullptr);
             quickEvent(QuickStage::Readback,cart.readback.passed?QuickState::Passed:QuickState::Failed);
             if(!write)cart.operation=std::string("read-only: ")+cart.readback.reason;
+            else if(!cart.readback.passed){
+                // VERIFY is evidence of an earlier pass, not of the final
+                // outcome. Revoke the cached manual programming admission
+                // before returning to the menu; only a new NOR test can
+                // restore it. Never auto-retry or repeat SAVE initialization.
+                cart.programmed=false;
+                cart.romTest.passed=false;
+                cart.romTest.reason="NOR evidence invalidated after readback failure";
+                cart.operation=std::string("post-write readback: ")+cart.readback.reason;
+            }
         }
         if(f&&!closeSource(f)){
             if(ok&&cart.readback.passed)cart.operation="source close failed";
@@ -783,7 +797,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.5.0","B2S v0.5.0 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.5.1","B2S v0.5.1 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);
