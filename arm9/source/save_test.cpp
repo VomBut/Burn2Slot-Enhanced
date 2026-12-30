@@ -186,16 +186,28 @@ static bool clearFlash128(Bus& b){
     // No further bank command after the distinguished return.
     return eraseFlashChip(b)&&blankFlashWindow(b);
 }
+// Reject contradictory metadata before issuing any SAVE operation.
+bool canClearSave(const SaveInfo& s){
+    if(!s.tested||!knownSaveSize(s))return false;
+    switch(s.type){
+    case SaveType::Sram:
+    case SaveType::Eeprom4K:
+    case SaveType::Eeprom64K:return s.rawId==0;
+    case SaveType::Flash64K:
+    case SaveType::Flash128K:return flashSize(s.rawId)==s.bytes;
+    default:return false;
+    }
+}
 bool clearSave(Bus& b,const SaveInfo& s){
-    if(!s.tested)return false;
+    if(!canClearSave(s))return false;
     if(s.type==SaveType::Eeprom4K||s.type==SaveType::Eeprom64K)return clearEeprom(b,s.bytes);
-    if(s.type==SaveType::Sram&&s.bytes&&s.bytes<=SaveWindow){
+    if(s.type==SaveType::Sram){
         for(uint32_t a=0;a<s.bytes;++a)b.writeSave(a,0xff);
         for(uint32_t a=0;a<SaveWindow;++a)if(b.readSave(a)!=0xff)return false;
         return true;
     }
-    if(s.type==SaveType::Flash64K&&s.bytes==SaveWindow&&flashSize(s.rawId)==s.bytes)return eraseFlash(b,s.bytes);
-    if(s.type==SaveType::Flash128K&&s.bytes==2*SaveWindow&&flashSize(s.rawId)==s.bytes)return clearFlash128(b);
+    if(s.type==SaveType::Flash64K)return eraseFlash(b,s.bytes);
+    if(s.type==SaveType::Flash128K)return clearFlash128(b);
     return false;
 }
 }

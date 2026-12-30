@@ -225,6 +225,7 @@ SaveInfo testSaveAuto(Bus& bus,MemoryTest& test,Progress cb=nullptr);
 SaveInfo testEeprom(Bus& bus,uint32_t bytes,MemoryTest& test,Progress cb=nullptr);
 bool clearEeprom(Bus& bus,uint32_t bytes);
 SaveInitTrace clearEepromChecked(Bus& bus,uint32_t bytes,Progress cb,WriteStop* stop);
+bool canClearSave(const SaveInfo& save);
 bool clearSave(Bus& bus,const SaveInfo& save);
 bool saveReport(const char* path,const Cart& cart,const RomInfo* rom,const char** stage=nullptr,int* error=nullptr);
 RomInfo analyzeRom(FILE* fp,Progress cb=nullptr,const char* phase="READ ROM",WriteStop* stop=nullptr);
