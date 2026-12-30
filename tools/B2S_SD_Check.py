@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Offline, read-only B2S 0.5.3 report audit. Python 3.9+, standard library."""
+"""Offline, read-only B2S 0.5.4 report audit. Python 3.9+, standard library."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-NAME = re.compile(r"[BRST]503[0-9]{4}\.(?:TXT|TMP)", re.ASCII)
+NAME = re.compile(r"[BRST]504[0-9]{4}\.(?:TXT|TMP)", re.ASCII)
 SIZES = (255,511,512,513,1023,1024,2048,2071,4096,8193)
 METRICS = "AUTO_before_report_ms AUTO_NOR_ms AUTO_WRITE_ms ERASE_verified_count READBACK_checked_bytes READBACK_bad_bytes ROM_test_passes SAVE_test_passes".split()
 LIMIT = 32768
@@ -24,7 +24,7 @@ def crc(b):
     return "%08X" % (zlib.crc32(b) & 0xffffffff)
 
 def sample(i):
-    prefix = ("B2S SD test T503%04d.TXT\n" % i).encode()
+    prefix = ("B2S SD test T504%04d.TXT\n" % i).encode()
     return prefix + bytes(65+(j+i)%26 for j in range(len(prefix),SIZES[i%10]-11)) + b"REPORT_END\n"
 
 def intake_faults(raw, files, faults):
@@ -43,7 +43,7 @@ def intake_faults(raw, files, faults):
     try:
         m = json.loads(raw, object_pairs_hook=unique_fields)
         if (not isinstance(m, dict) or m.get("format") != "B2S-DS-INTAKE-1" or
-                m.get("firmware") != "0.5.3" or
+                m.get("firmware") != "0.5.4" or
                 m.get("hardware_verdict") != "UNTESTED_BY_COLLECTOR" or
                 m.get("capture_status") not in ("CAPTURED", "PARTIAL") or
                 not isinstance(m.get("files"), list) or len(m["files"]) > 4000 or
@@ -213,7 +213,7 @@ def collect(path):
         elif intake_data is not None:
             intake_faults(intake_data, files, faults)
     if not files and not intake_seen:
-        raise ValueError("Не найдены B503, R503, S503 или T503. Выберите папку с TXT версии 0.5.3 или ZIP.")
+        raise ValueError("Не найдены B504, R504, S504 или T504. Выберите папку с TXT версии 0.5.4 или ZIP.")
     return files,faults
 
 def manifest(files, read_errors, errors):
@@ -248,7 +248,7 @@ def save_summary(path,result):
 def parse(b):
     if re.search(rb"[\x00-\x09\x0b-\x1f\x7f]",b):
         raise ValueError("недопустимый управляющий байт в отчёте")
-    if not b.startswith(b"Burn2Slot Enhanced v0.5.3 EXPERIMENTAL\n"):
+    if not b.startswith(b"Burn2Slot Enhanced v0.5.4 EXPERIMENTAL\n"):
         raise ValueError("неверный заголовок")
     tail=re.search(rb"\nBODY_CRC32=([A-F0-9]{8})\nREPORT_END\n\Z",b)
     if not tail or b.count(b"\nBODY_CRC32=")!=1 or b.count(b"\nREPORT_END\n")!=1:
@@ -271,8 +271,8 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
     expected_suite=(expected_suite or "").strip().upper()
     suite_bytes="" if suite_bytes is None else str(suite_bytes).strip()
     suite_crc=(suite_crc or "").strip().upper()
-    if expected_suite and not re.fullmatch(r"S503[0-9]{4}\.TXT",expected_suite):
-        raise ValueError("Укажите имя S503xxxx.TXT с экрана A.")
+    if expected_suite and not re.fullmatch(r"S504[0-9]{4}\.TXT",expected_suite):
+        raise ValueError("Укажите имя S504xxxx.TXT с экрана A.")
     if (suite_bytes or suite_crc) and not expected_suite:
         raise ValueError("Для размера или CRC укажите имя S с экрана A.")
     if suite_bytes and not re.fullmatch("[1-9][0-9]{0,9}",suite_bytes):
@@ -283,13 +283,13 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
     errors=dict(read_errors)
     if expected:
         expected=expected.upper()
-        if not re.fullmatch(r"B503[0-9]{4}\.TXT",expected):
-            raise ValueError("Укажите имя B503xxxx.TXT с экрана Y.")
+        if not re.fullmatch(r"B504[0-9]{4}\.TXT",expected):
+            raise ValueError("Укажите имя B504xxxx.TXT с экрана Y.")
     y_bytes="" if y_bytes is None else str(y_bytes).strip()
     y_crc=(y_crc or "").strip().upper()
     if y_bytes or y_crc:
         if not expected or not re.fullmatch("[1-9][0-9]{0,9}",y_bytes) or not re.fullmatch("[0-9A-F]{8}",y_crc):
-            raise ValueError("Для сверки Y нужны имя B503xxxx.TXT, размер в байтах и 8 цифр CRC32 (0–9, A–F).")
+            raise ValueError("Для сверки Y нужны имя B504xxxx.TXT, размер в байтах и 8 цифр CRC32 (0–9, A–F).")
     y_checks={}
     reports,notes,details={},[],{}
     def issue(k,msg):
@@ -358,8 +358,8 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
             issue(k,"неверное состояние первичной квитанции TXT")
         # Only expose bounded fields needed for cross-series analysis.
         for field,pattern in (("ROM_file_bytes",r"[0-9]{1,10}"),("ROM_crc",r"[0-9A-F]{8}"),
-                              ("SESSION_SD_last",r"T503[0-9]{3}9\.TXT"),
-                              ("PREVIOUS_report",r"S503[0-9]{4}\.TXT")):
+                              ("SESSION_SD_last",r"T504[0-9]{3}9\.TXT"),
+                              ("PREVIOUS_report",r"S504[0-9]{4}\.TXT")):
             value=d.get(field,"")
             if re.fullmatch(pattern,value):
                 details[k][field]=value
@@ -602,7 +602,7 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
                           SESSION_SD_created="0" if review else "10",SESSION_SD_rechecked="10",
                           SESSION_SD_stage="previous batch verified" if review else "verified")
             last=d.get("SESSION_SD_last","")
-            if re.fullmatch(r"T503[0-9]{3}9\.TXT",last):
+            if re.fullmatch(r"T504[0-9]{3}9\.TXT",last):
                 batches.add(num(last)//10)
             else: issue(k,"нет корректной ссылки на десятку T")
             if review:
@@ -646,12 +646,12 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
                         info["compare_detail"]="incomplete"
     for batch in sorted(batches):
         for i in range(batch*10,batch*10+10):
-            key="T503%04d.TXT"%i
+            key="T504%04d.TXT"%i
             if key not in files: issue(key,"нет файла T")
     for k,d in reports.items():
         if d["SESSION_mode"]!="review": continue
         ref=d.get("PREVIOUS_report","")
-        if not re.fullmatch(r"S503[0-9]{4}\.TXT",ref) or ref not in reports:
+        if not re.fullmatch(r"S504[0-9]{4}\.TXT",ref) or ref not in reports:
             issue(k,"связанный отчёт S отсутствует или повреждён")
             continue
         s=reports[ref]
@@ -680,7 +680,7 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
                 not details.get(key,{}).get("report_copy") and
                 d.get("PREVIOUS_valid")=="1" and d.get("PREVIOUS_source_matches")=="1" and
                 d.get("PREVIOUS_checks")=="PASS" and d.get("PREVIOUS_mode") in ("suite_read","suite_write") and
-                re.fullmatch(r"S503[0-9]{4}\.TXT",ref) and
+                re.fullmatch(r"S504[0-9]{4}\.TXT",ref) and
                 (not y_crc or receipt_status(files,key,y_bytes,y_crc)=="match")):
                 links.add(ref)
         selected_s=next(iter(links)) if len(links)==1 else ""
@@ -705,8 +705,8 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
                 issue(selected_s,f"CRC32 {crc(data)}, на экране A {suite_crc}")
         if highest_s and highest_s!=selected_s:
             notes.append("Выбрана серия с экрана A. Старшая S в папке — "+highest_s)
-    latest="B503%04d.TXT"%max(txt_pairs) if txt_pairs else ""
-    latest_attempt="B503%04d.TXT"%max(pairs) if pairs else ""
+    latest="B504%04d.TXT"%max(txt_pairs) if txt_pairs else ""
+    latest_attempt="B504%04d.TXT"%max(pairs) if pairs else ""
     if latest_attempt!=latest:
         notes.append("Более поздняя видимая попытка B/R: "+latest_attempt+
                      ". Старшая пара TXT не подставляется автоматически вместо неё.")
@@ -727,7 +727,7 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
         suite_selection="standalone"
     if expected: pairs.add(num(expected))
     for i in sorted(pairs):
-        b,r=("B503%04d.TXT"%i,"R503%04d.TXT"%i)
+        b,r=("B504%04d.TXT"%i,"R504%04d.TXT"%i)
         for k in (b,r):
             if k not in files: issue(k,"файл пары отсутствует")
         if b in reports and r in reports and files[b]!=files[r]:
@@ -772,9 +772,9 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
         if source and any(m and m!=source for m in modes):
             notes.append("A и Y выполнены с разным режимом кэша DVM. Учитывайте это при сравнении.")
     if not selected_s and not standalone_mode:
-        issue("S503","не удалось определить серию A по указанному Y; укажите имя S с экрана A"
+        issue("S504","не удалось определить серию A по указанному Y; укажите имя S с экрана A"
               if suite_selection=="unresolved_y" else "нет отчёта серии A")
-    if not target: issue("B503/R503","нет пары после Y")
+    if not target: issue("B504/R504","нет пары после Y")
     if expected and latest_attempt and expected!=latest_attempt:
         notes.append("Выбран номер с экрана Y, старший видимый номер отличается.")
     # The per-file verdict is not a verdict for the B/R pair.
@@ -809,7 +809,7 @@ def compare_modes(path, default, bypass):
         if len(receipt)!=6:
             raise ValueError("Для каждого режима нужны шесть полей A/Y.")
         sn,sz,sc,bn,bz,bc=(str(x).strip().upper() for x in receipt)
-        if not (re.fullmatch(r"S503[0-9]{4}\.TXT",sn) and re.fullmatch(r"B503[0-9]{4}\.TXT",bn)
+        if not (re.fullmatch(r"S504[0-9]{4}\.TXT",sn) and re.fullmatch(r"B504[0-9]{4}\.TXT",bn)
                 and all(re.fullmatch(r"[1-9][0-9]{0,9}",v) and int(v)<=LIMIT for v in (sz,bz))
                 and all(re.fullmatch(r"[0-9A-F]{8}",v) for v in (sc,bc))):
             raise ValueError("Режим "+mode+": заполните имена S/B, размеры (1–32768) и CRC32 с экранов.")
@@ -829,7 +829,7 @@ def compare_modes(path, default, bypass):
             last=details.get(k,{}).get("SESSION_SD_last","")
             if last:
                 end=int(last[4:8])
-                relevant.update("T503%04d.TXT"%i for i in range(end-9,end+1))
+                relevant.update("T504%04d.TXT"%i for i in range(end-9,end+1))
         relevant.update(k[:-3]+"TMP" for k in list(relevant))
         local={k:v for k,v in result["errors"].items() if k in relevant}
         for k,v in result["errors"].items():
@@ -868,7 +868,7 @@ def compare_modes(path, default, bypass):
                 analyzer_revision=ANALYZER_REVISION,manifest=manifest(files,snapshot[1],errors))
 
 def render_modes(result):
-    lines=["B2S 0.5.3 • сравнение кэша DVM",
+    lines=["B2S 0.5.4 • сравнение кэша DVM",
            "Данные пригодны для сравнения" if result["comparable"] else "Сравнение не подтверждено",
            "Один ROM (размер/CRC32): "+("да" if result["same_rom"] else "нет"),
            "Независимые десятки T: "+("да" if result["separate_batches"] else "нет")]
@@ -892,7 +892,7 @@ def render_modes(result):
 
 def render(result):
     if result.get("kind")=="sd_modes": return render_modes(result)
-    lines=["B2S 0.5.3   •   "+("Есть замечания" if result["errors"] else "Проверки файлов пройдены"),
+    lines=["B2S 0.5.4   •   "+("Есть замечания" if result["errors"] else "Проверки файлов пройдены"),
            "Файлов: %d   •   T без ошибок: %d"%(result["files"],result["t_ok"]),
            "Проверяемая пара: "+(result["pair"] or "нет")+"   •   Проверяемая S: "+(result["suite"] or "нет"),
            "Старший номер TXT: "+(result["highest"] or "нет")+" / "+(result["highest_suite"] or "нет"),
@@ -956,7 +956,7 @@ def gui():
     from tkinter import filedialog,ttk
     from tkinter.scrolledtext import ScrolledText
     root=tk.Tk()
-    root.title("Burn2Slot Enhanced • Проверка отчётов 0.5.3 / SD-13")
+    root.title("Burn2Slot Enhanced • Проверка отчётов 0.5.4 / SD-13")
     root.geometry("800x645")
     multi=tk.BooleanVar(value=False)
     frame=ttk.Frame(root,padding=(14,10,14,0));frame.pack(fill="x")
@@ -1003,7 +1003,7 @@ def gui():
         export.configure(state="disabled")
     def save():
         if last_result is None:return
-        path=filedialog.asksaveasfilename(initialfile="B2S_SD_503_summary.json",defaultextension=".json",filetypes=[("JSON","*.json")])
+        path=filedialog.asksaveasfilename(initialfile="B2S_SD_504_summary.json",defaultextension=".json",filetypes=[("JSON","*.json")])
         if path:
             from tkinter import messagebox
             try:
@@ -1035,7 +1035,7 @@ def gui():
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("path",nargs="?");ap.add_argument("--expected");ap.add_argument("--json",action="store_true")
-    ap.add_argument("--expected-suite",help="имя S503xxxx.TXT с экрана A")
+    ap.add_argument("--expected-suite",help="имя S504xxxx.TXT с экрана A")
     ap.add_argument("--suite-bytes",help="размер S в байтах")
     ap.add_argument("--suite-crc",help="CRC32 всего файла S с экрана A")
     ap.add_argument("--y-bytes",help="размер B с экрана Y, вместе с --expected и --y-crc")
