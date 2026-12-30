@@ -1383,6 +1383,72 @@ static void testDirectoryReceipts(const std::string& root){
     printf("QA-17: %u fault/mode scenarios, %u missing first-attempt UI labels; original results and retry invariants checked\n",cases,missing);
     fflush(stdout);assert(!missing);
 }
+// M05-04: start each menu path with the same successful QuickWrite.
+// A cancelled choice keeps the evidence, a new failed attempt must replace it.
+static void testWriteMenuBoundary(){
+    const auto prior=cart;
+    const auto rom=selected;
+    const auto source=filename,dir=base,first=lastReport;
+    const auto original=readFile(dir+"/"+first);
+    assert(prior.programmed&&prior.readback.passed&&!prior.session.stages.empty());
+    assert(canProgram(prior,rom)&&canBuffer(prior)&&first.front()=='B');
+    assert(readFile(dir+"/R"+first.substr(1))==original);
+    enum Path { Picker, Directory, Warning, Method, Compare, QuickError, ManualError };
+    for(auto path:{Picker,Directory,Warning,Method,Compare,QuickError,ManualError}){
+        const bool manual=path==Warning||path==Method||path==ManualError;
+        const bool started=path==QuickError||path==ManualError;
+        cart=prior;selected=rom;hasRom=true;filename=source;
+        sdReady=hostMounted=true;hostStuck=false;requireConsent=path!=Compare;
+        choice=started?dir+"/missing.gba":"";
+        if(path==ManualError)filename=choice;
+        if(path==Directory){
+            // Restore the valid report directory when dismissing the chdir error.
+            static std::string restoreDir;
+            restoreDir=dir;base=dir+"/missing-directory";
+            beforeScriptedKey=[](unsigned key){
+                if(key==KEY_B){base=restoreDir;beforeScriptedKey=nullptr;}
+            };
+        }
+        const auto writes=bus.romWrites,save=bus.saveWrites,erases=bus.erasures;
+        const auto cues=alerts,beforePicks=picks;
+        keyFrames=exitKeyIndex=0;
+        const unsigned cursor=manual?6:path==Compare?3:4;
+        exitKeys.assign(cursor,KEY_DOWN);
+        exitKeys.push_back(KEY_A);
+        if(path==Method||path==ManualError)exitKeys.push_back(KEY_A);
+        if(path==ManualError)exitKeys.push_back(KEY_A);
+        if(manual||path==Directory||started)exitKeys.push_back(KEY_B);
+        if(!started){
+            // Return to Save report in the same menu, then dismiss Results.
+            exitKeys.insert(exitKeys.end(),cursor-2,KEY_UP);
+            exitKeys.insert(exitKeys.end(),{KEY_A,KEY_B});
+        }
+        exitKeys.push_back(KEY_B);
+        scriptedExit=true;runMenuAndClose(reportVolume(dir));scriptedExit=false;
+        base=dir;
+        assert(exitKeyIndex==exitKeys.size()&&picks==beforePicks+unsigned(!manual&&path!=Directory));
+        assert(bus.romWrites==writes&&bus.saveWrites==save&&bus.erasures==erases);
+        assert(!reportError&&lastReport!=first&&lastReport.front()=='B');
+        const auto body=readFile(dir+"/"+lastReport);
+        assert(body==readFile(dir+"/R"+lastReport.substr(1))&&diskCrc(body)==receipt.crc);
+        assert(readFile(dir+"/"+first)==original&&readFile(dir+"/R"+first.substr(1))==original);
+        if(started){
+            assert(alerts==cues+1&&lastAlert==Alert::Error);
+            assert(!cart.programmed&&!cart.readback.attempted&&!cart.romTest.passed);
+            assert(body.find("ROM_program_verified=0\n")!=std::string::npos);
+            assert(body.find("READBACK_attempted=0\n")!=std::string::npos);
+            assert(body.find(manual?"MANUAL_result=FAIL\n":"SESSION_checks=FAIL\n")!=std::string::npos);
+        }else{
+            assert(alerts==cues&&cart.programmed&&cart.readback.passed);
+            assert(cart.session.stages==prior.session.stages&&!strcmp(cart.session.initialReport,"PASS"));
+            assert(!strcmp(cart.timing.prep.status,"complete"));
+            assert(body.find("READBACK_passed=1\n")!=std::string::npos);
+            assert(body.find("ROM_program_verified=1\n")!=std::string::npos);
+        }
+    }
+    puts("PASS M05-04: 5 pre-start exits, 2 started failures, B/R evidence, zero extra writes");
+}
+
 // M05-02: the later independent readback can fail after VERIFY and SAVE
 // completed. A failed write session must revoke the manual admission proof,
 // preserve its earlier stage evidence, and require a fresh explicit run.
@@ -1436,6 +1502,7 @@ static void testPostWriteReadbackFailure(const std::string& root){
             ++checks;
         }
     }
+    testWriteMenuBoundary();
     printf("PASS M05-02: %u post-write readback failures, manual denied, fresh QuickWrite verified\n",checks);
 }
 int main(int argc,char** argv){

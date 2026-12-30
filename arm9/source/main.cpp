@@ -370,7 +370,8 @@ static void flash(){
         iprintf(tr("\x1b[2JСпособ записи\nA: по словам (рекомендуется)\nX: буфер после пробы\nB: отмена\n","\x1b[2JWrite mode\nA: word (recommended)\nX: buffer after probe\nB: cancel\n"));
         for(;;){unsigned k=getKey();if(k&KEY_B)return;if(k&KEY_A)break;if(k&KEY_X){buffered=true;break;}}
     }
-    cart.session={};cart.session.mode="manual_write";
+    // Only a confirmed attempt supersedes the previous session, even if open fails.
+    cart.readback={};cart.timing={};cart.session={};cart.session.mode="manual_write";
     FILE* f=fopen(filename.c_str(),"rb");const bool opened=f!=nullptr;const char* reason="open failed";
     iprintf(tr("\x1b[2JЗапись игры...\nНе отключать питание.\n","\x1b[2JProgramming game...\nDo not power off.\n"));
     cart.writeTrace={};if(!buffered)cart.writeTrace.mode="manual word";
@@ -885,8 +886,8 @@ static void runMenuAndClose(const std::string& volume){
                 iprintf("%s",tr("\x1b[2JРежим SD без кэша.\nЗапись/тест заблокированы.","\x1b[2JDVM cache off mode.\nWrites/active tests blocked."));
                 playAlert(Alert::Error);waitKey();
             }else if((!fault||allowedDuringFault(action))&&(clockOk||allowedDuringFault(action)||action==Action::Readback||action==Action::Analyze||action==Action::Diagnostics||action==Action::SdTest||action==Action::Suite)){
-                // Any active operation invalidates an earlier independent readback.
-                if(action==Action::ManualWrite||action==Action::QuickWrite||action==Action::Identify||
+                // flash and runSession reset their own evidence after confirmation/selection.
+                if(action==Action::Identify||
                    action==Action::NorAddresses||action==Action::NorFull||action==Action::SaveAuto||
                    action==Action::SaveSram||action==Action::SaveFlash||action==Action::SaveEeprom){cart.readback={};cart.timing={};cart.session={};}
                 switch(action){
