@@ -19,6 +19,8 @@ LIMIT = 32768
 ANALYZER_REVISION = "QA-21"
 INTAKE = "intake_manifest.json"
 INTAKE_LIMIT = 4 * 1024 * 1024
+RECEIPT = "receipts.txt"
+RECEIPTS_LIMIT = 65536
 
 def crc(b):
     return "%08X" % (zlib.crc32(b) & 0xffffffff)
@@ -27,7 +29,7 @@ def sample(i):
     prefix = ("B2S SD test T603%04d.TXT\n" % i).encode()
     return prefix + bytes(65+(j+i)%26 for j in range(len(prefix),SIZES[i%10]-11)) + b"REPORT_END\n"
 
-def intake_faults(raw, files, faults):
+def intake_faults(raw, files, faults, receipt_seen):
     """An intake manifest records collection evidence, never a DS verdict."""
     def warn(key, message):
         faults[key] = faults[key] + " / " + message if key in faults else message
@@ -54,6 +56,9 @@ def intake_faults(raw, files, faults):
     except (ValueError, TypeError, UnicodeError, RecursionError):
         warn(INTAKE, "неверная опись сборщика")
         return
+    if m["receipts_included"] != receipt_seen:
+        warn(RECEIPT, "квитанция из описи отсутствует" if m["receipts_included"] else
+             "квитанция присутствует вопреки описи")
     if m["capture_status"] == "PARTIAL" or m["issues"]:
         warn(INTAKE, "сборщик зафиксировал неполный сбор отчётов")
 
@@ -133,6 +138,7 @@ def collect(path):
     files, folders, faults = {}, set(), {}
     total = 0
     intake_seen, intake_data, intake_folder = False, None, ""
+    receipt_seen, receipt_folder = False, ""
 
     def add_intake(name, size, reader):
         nonlocal intake_seen, intake_data, intake_folder
@@ -151,6 +157,31 @@ def collect(path):
             intake_data = data
         except (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, ValueError):
             faults[INTAKE] = "не удалось прочитать опись сборщика"
+
+    def receipt_warn(message):
+        faults[RECEIPT] = faults[RECEIPT] + " / " + message if RECEIPT in faults else message
+
+    def add_receipt(name, size, reader):
+        nonlocal receipt_seen, receipt_folder
+        if receipt_seen:
+            receipt_warn("повтор имени квитанции без учёта регистра")
+            return
+        receipt_seen = True
+        receipt_folder = name.replace(chr(92), "/").rpartition("/")[0]
+        if size < 0:
+            receipt_warn("квитанция не является обычным файлом")
+            return
+        if size > RECEIPTS_LIMIT:
+            receipt_warn("размер квитанции более 64 КиБ")
+            return
+        try:
+            # Read to EOF (including ZIP CRC validation), but do not parse,
+            # extract, expose or add receipt contents to the report set.
+            data = reader(RECEIPTS_LIMIT)
+            if len(data) != size:
+                raise ValueError("длина квитанции")
+        except (OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, ValueError):
+            receipt_warn("не удалось прочитать квитанцию или проверить ZIP")
 
     def add(name, size, reader):
         nonlocal total
@@ -183,12 +214,13 @@ def collect(path):
     if path.is_dir():
         for p in path.iterdir():
             is_intake = p.name.lower() == INTAKE
-            if not is_intake and not (p.name.isascii() and NAME.fullmatch(p.name.upper())):
+            is_receipt = p.name.lower() == RECEIPT
+            if not is_intake and not is_receipt and not (p.name.isascii() and NAME.fullmatch(p.name.upper())):
                 continue
             size, reader = directory_reader(p)
             # The name itself is evidence even when lstat fails or the
             # entry is a directory, link or special file.
-            (add_intake if is_intake else add)(p.name, size, reader)
+            (add_intake if is_intake else add_receipt if is_receipt else add)(p.name, size, reader)
     else:
         with zipfile.ZipFile(path) as z:
             for item in z.infolist():
@@ -196,7 +228,8 @@ def collect(path):
                 name = normalized.rstrip("/")
                 leaf = name.rpartition("/")[2]
                 is_intake = leaf.lower() == INTAKE
-                if not is_intake and not (leaf.isascii() and NAME.fullmatch(leaf.upper())):
+                is_receipt = leaf.lower() == RECEIPT
+                if not is_intake and not is_receipt and not (leaf.isascii() and NAME.fullmatch(leaf.upper())):
                     continue
                 mode = stat.S_IFMT(item.external_attr >> 16) if item.create_system == 3 else 0
                 ordinary = (not normalized.endswith("/") and not item.is_dir() and
@@ -206,12 +239,16 @@ def collect(path):
                     with z.open(item) as f:
                         return f.read(limit + 1)
 
-                (add_intake if is_intake else add)(name, item.file_size if ordinary else -1, read)
+                (add_intake if is_intake else add_receipt if is_receipt else add)(
+                    name, item.file_size if ordinary else -1, read)
+    if receipt_seen and ((folders and receipt_folder not in folders) or
+                         (intake_seen and receipt_folder != intake_folder)):
+        receipt_warn("квитанция в другой папке архива")
     if intake_seen:
         if folders and intake_folder not in folders:
             faults[INTAKE] = "опись в другой папке архива"
         elif intake_data is not None:
-            intake_faults(intake_data, files, faults)
+            intake_faults(intake_data, files, faults, receipt_seen)
     if not files and not intake_seen:
         raise ValueError("Не найдены B603, R603, S603 или T603. Выберите папку с TXT версии 0.6.3 или ZIP.")
     return files,faults
@@ -831,7 +868,7 @@ def compare_modes(path, default, bypass):
                 end=int(last[4:8])
                 relevant.update("T603%04d.TXT"%i for i in range(end-9,end+1))
         relevant.update(k[:-3]+"TMP" for k in list(relevant))
-        local={k:v for k,v in result["errors"].items() if k in relevant}
+        local={k:v for k,v in result["errors"].items() if k in relevant or k == RECEIPT}
         for k,v in result["errors"].items():
             if k in errors and errors[k]!=v:
                 errors[k]+=" / "+v
