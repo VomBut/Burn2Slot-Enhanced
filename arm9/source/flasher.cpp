@@ -15,8 +15,18 @@ bool canTestNor(const Cart& c){
         uint64_t(c.cfi.regions[0].count)*c.cfi.regions[0].bytes==c.cfi.bytes&&
         c.romLimit%c.cfi.regions[0].bytes==0&&c.romLimit<=c.cfi.bytes&&c.romLimit<=c.profileMin;
 }
+// Physical CFI size controls the EEPROM overlap even if a profile or
+// mirror reduced romLimit. None describes the game, never the board.
+bool norWindowSafe(const Cart& c){
+    if(c.cfi.bytes!=MaxRom)return c.cfi.bytes>0&&c.cfi.bytes<MaxRom;
+    const auto& t=c.saveTest;
+    const auto type=c.save.type;
+    return (type==SaveType::Sram||type==SaveType::Flash64K||type==SaveType::Flash128K)&&
+        canClearSave(c.save)&&t.attempted&&t.passed&&t.bytes==c.save.bytes&&
+        !t.badBytes&&!t.badBits;
+}
 bool canProgram(const Cart& c,const RomInfo& r){
-    return canTestNor(c)&&(!(c.save.type==SaveType::Eeprom4K||c.save.type==SaveType::Eeprom64K)||c.romLimit<MaxRom)&&c.romTest.passed&&c.romTest.bytes==c.romLimit&&
+    return canTestNor(c)&&norWindowSafe(c)&&c.romTest.passed&&c.romTest.bytes==c.romLimit&&
         !c.capacityUncertain&&compatibility(c,r)==Fit::Compatible&&!r.rtcHint;
 }
 bool canBuffer(const Cart& c){
@@ -124,6 +134,7 @@ bool testNor(Bus& b,Cart& c,bool full,Progress cb,Metrics* metrics,bool lean,Wri
     if(metrics)metrics->prep={};
     c.romTest=MemoryTest{};auto& t=c.romTest;t.attempted=true;c.fullRomTest=false;c.programmed=false;c.norMarkerBaseWord=0;c.norFirstPassSkipped=0;c.norDisjointMarkers=false;c.norSecondPassNoErase=0;
     if(!canTestNor(c)){t.reason="unsupported NOR geometry/algorithm";return false;}
+    if(!norWindowSafe(c)){t.reason="32 MiB: SAVE mapping unverified";return false;}
     c.capacityUncertain=true;
     Nor n(b,c.probeGroup-1,metrics);
     uint32_t sector=c.cfi.regions[0].bytes, limit=std::min(c.cfi.bytes,c.profileMin);
@@ -227,6 +238,7 @@ bool testNorAuto(Bus& b,Cart& c,Progress cb,Metrics* metrics,WriteStop* stop,Nor
     c.norMarkerBaseWord=0;c.norFirstPassSkipped=0;
     c.norDisjointMarkers=true;c.norSecondPassNoErase=0;
     if(!canTestNor(c)){t.reason="unsupported NOR geometry/algorithm";return false;}
+    if(!norWindowSafe(c)){t.reason="32 MiB: SAVE mapping unverified";return false;}
     const uint32_t sector=c.cfi.regions[0].bytes,limit=std::min(c.cfi.bytes,c.profileMin);
     if(limit>MaxRom||limit%sector||limit/sector>1024){t.reason="unsupported marker geometry";return false;}
     const uint32_t sectors=limit/sector,words=sector/2,high=words-1;
@@ -550,7 +562,7 @@ static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progres
     const bool romOnly=explicitNoSave(r);
     // With no SAVE protocol test, the top of a full 32 MiB window is
     // deliberately excluded until EEPROM mapping is independently confirmed.
-    if(romOnly&&std::min(c.cfi.bytes,c.profileMin)>=MaxRom){
+    if(romOnly&&c.cfi.bytes>=MaxRom){
         c.operation="quick: no SAVE 32 MiB window blocked";return false;
     }
     // Confirm the selected file after detection, before destructive SAVE/NOR
