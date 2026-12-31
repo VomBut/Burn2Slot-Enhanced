@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "old_save_source.h"
+#include "quick_backup.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -279,6 +279,62 @@ int main(){
         check(cmd.calls==count && b.saveWrites==count,"exact first-command count");
         b.saveWrites=0;
         clean();
+    }
+    // Run the actual Quick implementation with a synthetic Slot-2 bus.
+    // Change state after Quick's CHECK ROM, immediately before preparation.
+    enum class Fault { Stable, Cancel, Generation, Target, OldTail, Backup, Save };
+    struct Injection {
+        Fault fault;Device& dev;Monitor& monitor;WriteStop& stop;
+        FILE* target;std::string path;bool fired=false;
+    };
+    static Injection* inject=nullptr;
+    auto progress=[](const char* label,uint32_t done,uint32_t){
+        auto& i=*inject;
+        if(done || i.fired || (strcmp(label,"SAVE QUICK") && strcmp(label,"NOR MARK")))return;
+        i.fired=true;
+        switch(i.fault){
+        case Fault::Cancel:i.stop.requested=true;break;
+        case Fault::Generation:++i.monitor.seen.generation;break;
+        case Fault::Target:
+            check(!fseek(i.target,512,SEEK_SET) && fputc(0,i.target)==0 && !fflush(i.target),"late SD mutation");
+            break;
+        case Fault::OldTail:i.dev.rom.back()^=1;break;
+        case Fault::Backup:std::filesystem::resize_file(i.path,189);break;
+        case Fault::Save:i.dev.save.back()^=1;break;
+        default:break;
+        }
+    };
+    QuickSession session(s.session);
+    for(unsigned mode:{0u,1u})for(auto f:{Fault::Stable,Fault::Cancel,Fault::Generation,
+                                        Fault::Target,Fault::OldTail,Fault::Backup,Fault::Save}){
+        Device dev;
+        auto scan=inspect(dev,true,nullptr,false);
+        const auto writes=dev.romWrites;
+        dev.limit=SaveWindow;
+        Image target(dev,mode), prior(dev,0);
+        auto selected=analyzeRom(target.file);
+        ++s.operation;
+        Monitor mon{&dev,&scan,s};WriteStop stop;Cart work;
+        Injection injection{f,dev,mon,stop,target.file,path()};
+        inject=&injection;
+        QuickBackup q(dev,scan,s,Monitor::live,&mon,stop,fs,prior.file,target.file,selected);
+        bool ok=q.run(session,{profile},path(),work,progress);
+        check(injection.fired,"reached actual Quick preparation");
+        if(f==Fault::Stable){
+            if(!ok)std::cerr<<work.operation<<" dispatch "<<int(q.dispatchResult())<<'\n';
+            check(ok && work.programmed && q.dispatchResult()==Dispatch::Started,"Quick completed");
+            check(dev.romWrites>writes && dev.erasures && (mode?!dev.saveWrites:dev.saveWrites>0),"correct route");
+            std::vector<uint8_t> expected(MiB);rewind(target.file);
+            check(fread(expected.data(),1,MiB,target.file)==MiB && dev.matchesRom(0,MiB/2,expected.data()),"verified target");
+        }else{
+            check(!ok && !work.programmed && q.dispatchResult()!=Dispatch::Started,"Quick rejected");
+            check(dev.romWrites==writes && !dev.saveWrites && !dev.erasures &&
+                  !dev.programs && !dev.serial && !dev.bufferCount,"no active command escaped");
+        }
+        const auto before=dev.words;
+        mon.seen=s;stop={};
+        QuickBackup again(dev,scan,s,Monitor::live,&mon,stop,fs,prior.file,target.file,selected);
+        check(!again.run(session,{profile},path(),work) && dev.words==before,"no replay across instances");
     }
     std::filesystem::remove_all(tmp);
     std::cout<<"PASS #88 SRAM source: "<<cases<<" checks, synthetic board, real B2SV files, one-shot FakeBus dispatch\n";
