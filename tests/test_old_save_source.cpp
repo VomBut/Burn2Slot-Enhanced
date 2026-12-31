@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "old_save_source.h"
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+#ifdef NDEBUG
+#error Checks require assertions
+#endif
+using namespace b2se;
+using namespace b2se::old_save;
+#define CHECK(x) assert(x)
+#include "fake_bus.h"
+namespace {
+unsigned cases=0;
+void check(bool ok,const char* what){
+    if(!ok)std::cerr<<"failed: "<<what<<'\n';
+    assert(ok);++cases;
+}
+struct Device:FakeBus {
+    uint32_t reads=0,words=0,serial=0,limit=0,loseAt=0,changeAt=0;
+    bool connected=true;
+    uint16_t readRom(uint32_t w) override {++words;return FakeBus::readRom(w);}
+    uint8_t readSave(uint32_t a) override {
+        assert(a<limit && connected);++reads;
+        if(reads==loseAt)connected=false;
+        if(reads==changeAt)save[a]^=1;
+        return FakeBus::readSave(a);
+    }
+    bool eepromWriteBits(const uint16_t*,size_t) override {++serial;return false;}
+    bool eepromReadBits(uint16_t*,size_t) override {++serial;return false;}
+    bool eepromReady() override {++serial;return false;}
+};
+struct Monitor {
+    Device* device;
+    const Cart* cart;
+    Observation seen;
+    static bool live(void* ctx,const Bus& bus,const Cart& c,const Observation& s){
+        auto& m=*static_cast<Monitor*>(ctx);
+        return m.device==&bus && m.cart==&c && m.device->connected &&
+               s.board==m.seen.board && s.revision==m.seen.revision &&
+               s.session==m.seen.session && s.generation==m.seen.generation &&
+               s.operation==m.seen.operation && m.seen.stable && m.seen.independent &&
+               !m.seen.conflict && m.seen.readArray;
+    }
+};
+struct Image {
+    FILE* file;
+    // Synthetic 1 MiB images. Only the database CRC/length metadata is
+    // shared with the fixture targets (SRAM32, None and EEPROM512).
+    Image(Device& b,unsigned mode){
+        std::vector<uint8_t> data(MiB,0xff);header(data);
+        const uint8_t tail[][4]={{0x3e,0xe4,0xfd,0xc3},{0x6d,0,0xc5,0xf2},{0x4a,0x43,0x26,0xe1}};
+        if(mode==2){
+            memcpy(data.data()+16380,"FLASH_V126",10);memcpy(data.data()+24576,"SRAM_V113",9);
+        }
+        std::copy(tail[mode],tail[mode]+4,data.end()-4);
+        file=romFile(data);
+        std::fill(b.rom.begin(),b.rom.end(),0xffff);
+        for(unsigned i=0;i<MiB;i+=2)b.rom[i/2]=uint16_t(data[i])|(uint16_t(data[i+1])<<8);
+    }
+    ~Image(){assert(!fclose(file));}
+};
+std::vector<uint8_t> bytes(const std::string& path){
+    std::ifstream in(path,std::ios::binary);return {std::istreambuf_iterator<char>(in),{}};
+}
+}
+int main(){
+    char tmp[]="/tmp/b2s-old-save-XXXXXX";assert(mkdtemp(tmp));
+    Device b;
+    auto cart=inspect(b,true,nullptr,false);
+    assert(canTestNor(cart)&&!cart.capacityUncertain);
+    const auto commands=b.romWrites;
+    const auto original=cart;
+    auto clean=[&](){check(b.romWrites==commands&&!b.saveWrites&&!b.serial&&!b.erasures&&
+                            !b.programs&&!b.bufferCount,"no active bus commands");};
+    Revision profile{"test","A",{b.maker,b.device,b.ext1,b.ext2},8*MiB,128*KiB,
+                     NorDriver::AmdDirect,sd::Kind::SramFram,32*KiB,true,true};
+    Observation s{"test","A",1,2,3,true,true,false,true};
+    Monitor monitor{&b,&cart,s};
+    sb::PosixFiles fs;
+    auto path=[&](){return std::string(tmp)+"/V"+std::to_string(1000000+s.operation)+".BAK";};
+    auto reset=[&](){
+        b.words=b.reads=b.loseAt=b.changeAt=0;b.connected=true;cart=original;
+        ++s.operation;monitor.seen=s;b.limit=uint32_t(b.save.size());
+    };
+    Image old(b,0);
+    for(unsigned i=0;i<31;++i){
+        reset();auto obs=s;std::vector<Revision> list{profile};auto& p=list.front();
+        switch(i){
+        case 0:obs.independent=false;break;case 1:obs.stable=false;break;
+        case 2:obs.conflict=true;break;case 3:obs.readArray=false;break;
+        case 4:obs.generation=0;break;case 5:obs.board="bad/name";break;
+        case 6:obs.revision="";break;case 7:list.clear();break;
+        case 8:list.push_back(profile);list.back().jedec[0]++;break;
+        case 9:p.revision="B";break;case 10:p.linearRom=false;break;
+        case 11:p.separateLinearSram=false;break;case 12:p.jedec[3]++;break;
+        case 13:p.sectorBytes/=2;break;case 14:p.driver=NorDriver::None;break;
+        case 15:p.physicalBytes/=2;break;case 16:cart.romLimit/=2;break;
+        case 17:cart.externalProfile=true;break;case 18:cart.capacityUncertain=true;break;
+        case 19:cart.save.type=SaveType::Flash64K;break;case 20:cart.saveTest.attempted=true;break;
+        case 21:cart.romTest.attempted=true;break;case 22:cart.restored=false;break;
+        case 23:p.kind=sd::Kind::Flash;p.saveBytes=64*KiB;break;
+        case 24:p.kind=sd::Kind::Eeprom;p.saveBytes=512;break;
+        case 25:p.kind=sd::Kind::Absent;p.saveBytes=0;break;
+        case 26:p.saveBytes=32767;break;case 27:monitor.seen.generation++;break;
+        case 28:cart.cfi.bytes=cart.romLimit=cart.profileMin=cart.profileMax=p.physicalBytes=MaxRom;
+                cart.cfi.regions[0].count=256;break;
+        case 29:cart.special=true;break;case 30:cart.matches=2;break;
+        }
+        SramSource src(b,cart,obs,Monitor::live,&monitor);
+        auto r=src.capture(list,old.file,fs,path());
+        check(!r.backup.receipt.valid()&&!b.reads&&!b.words&&!std::filesystem::exists(path()),"deny before bus/file");
+        if(i==8)check(r.state==State::Ambiguous,"ambiguity before NOR");
+        clean();
+    }
+    reset();b.rom.back()=0x1234;
+    SramSource dirty(b,cart,s,Monitor::live,&monitor);
+    auto bad=dirty.capture({profile},old.file,fs,path());
+    check(bad.rom.status==old_rom::Status::NonErasedTail&&!b.reads&&!std::filesystem::exists(path()),"dirty tail");
+    b.rom.back()=0xffff;
+    reset();auto small=profile;small.saveBytes=16*KiB;
+    SramSource shortBoard(b,cart,s,Monitor::live,&monitor);
+    check(shortBoard.capture({small},old.file,fs,path()).state==State::Mismatch&&!b.reads,"undersized SRAM");
+    for(unsigned mode:{0u,1u,2u}){
+        Image img(b,mode);
+        for(unsigned n:{32*KiB,64*KiB}){
+            b.save.resize(n);for(unsigned i=0;i<n;++i)b.save[i]=uint8_t(i*37+(i>>8));
+            reset();auto p=profile;p.saveBytes=n;auto other=p;other.revision="B";other.kind=sd::Kind::Flash;
+            SramSource src(b,cart,s,Monitor::live,&monitor);
+            uint8_t x=0;
+            check(src.readAt(0,&x,1)<0&&!b.reads,"unbound");
+            auto r=src.capture({p,other},img.file,fs,path());
+            if(mode==2){
+                check(r.state==State::Mismatch&&!b.reads&&!std::filesystem::exists(path()),"EEPROM game on SRAM");
+                continue;
+            }
+            check(r.state==State::Captured&&r.backup.receipt.valid()&&b.reads==2*n,"capture plus independent comparison");
+            auto a=r.attempt;auto payload=bytes(path());
+            check(a.old.profile=="test/A"&&a.old.layout=="sram-linear-v1"&&a.old.bytes==n&&
+                  a.old.romCrc==(mode?0x16e5d0f2u:0x27f7b403u)&&!a.oldNoSaveProven&&
+                  payload.size()==188+n+4&&std::equal(b.save.begin(),b.save.end(),payload.begin()+188),"entire B2SV payload");
+            check(src.readAt(n,&x,1)==0&&src.readAt(n-1,&x,2)<0&&src.readAt(UINT32_MAX,&x,1)<0&&
+                  src.readAt(1,&x,SIZE_MAX)<0&&src.readAt(0,nullptr,1)<0&&b.reads==2*n,"bounded reads");
+            auto forged=a;forged.old.profile="test/B";check(!src.current(forged),"wrong revision");
+            forged=a;forged.old.romCrc++;check(!src.current(forged),"wrong ROM");
+            forged=a;forged.operation++;check(!src.current(forged),"wrong operation");
+            check(sb::verifyPrerequisite(fs,src,a,&r.backup.receipt)==sb::Status::Verified&&b.reads==3*n,"reopen at gate");
+            check(src.capture({p},img.file,fs,path()).state==State::Stale,"one capture only");
+            monitor.seen.generation++;check(!src.current(a),"revoked");
+            monitor.seen=s;check(!src.current(a)&&src.readAt(0,&x,1)<0&&b.reads==3*n,"no revival");
+            clean();
+        }
+    }
+    Image ordinary(b,0);
+    reset();
+    SramSource unmonitored(b,cart,s,nullptr,nullptr);
+    check(unmonitored.capture({profile},ordinary.file,fs,path()).state==State::Stale && !b.words && !b.reads,"monitor required");
+    b.save.resize(32*KiB);
+    for(unsigned i=0;i<5;++i){
+        reset();WriteStop stop;
+        SramSource src(b,cart,s,Monitor::live,&monitor,&stop);
+        if(i==0)b.loseAt=17;
+        if(i==1)b.changeAt=b.limit+1;
+        if(i==2)stop.requested=true;
+        auto r=src.capture({profile},ordinary.file,fs,path());
+        if(i<3){
+            check(!r.backup.receipt.valid()&&r.state!=State::Captured,"capture interruption");
+            if(i==0)check(b.reads==17,"no extra byte after removal");
+            if(i==1)check(r.backup.status==sb::Status::ContentMismatch,"changed during reopen");
+            if(i==2)check(!b.words&&!b.reads,"cancel before reads");
+        }else{
+            check(r.state==State::Captured,"prerequisite fixture");
+            if(i==3)stop.requested=true;else b.save.back()^=1;
+            check(!sb::prerequisitePassed(sb::verifyPrerequisite(fs,src,r.attempt,&r.backup.receipt)),"gate rejects change");
+        }
+        clean();
+    }
+    std::filesystem::remove_all(tmp);
+    std::cout<<"PASS #88 SRAM source: "<<cases<<" checks, synthetic board, real B2SV files, no writes to bus\n";
+}
