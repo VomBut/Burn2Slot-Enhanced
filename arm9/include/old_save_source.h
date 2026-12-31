@@ -63,6 +63,28 @@ class SramSource final : public sb::ReadOnlySource {
     static bool checkRom(void* ctx,const old_rom::Lease&) {
         return static_cast<SramSource*>(ctx)->active();
     }
+    // Retain the header actually compared by verify(), never take a fresh
+    // baseline after comparison. This is a veto only: identical headers
+    // cannot establish insertion continuity, board revision or SAVE type.
+    std::array<uint16_t,96> header_{};
+    class ComparedRom final : public old_rom::ReadOnlyRom {
+        SramSource& owner_;
+        old_rom::BusReader reader_;
+    public:
+        ComparedRom(SramSource& owner,const old_rom::Lease& lease)
+            :owner_(owner),reader_(owner.bus_,lease,checkRom,&owner){}
+        bool current(const old_rom::Lease& lease) override {return reader_.current(lease);}
+        bool readWord(uint32_t w,uint16_t& value) override {
+            if(!reader_.readWord(w,value)) return false;
+            if(w<owner_.header_.size()) owner_.header_[w]=value;
+            return true;
+        }
+    };
+    bool sameHeader() {
+        for(uint32_t w=0;w<header_.size();++w)
+            if(!active() || bus_.readRom(w)!=header_[w]) return false;
+        return active();
+    }
     bool mapping() const {
         const auto& c=cart_; const auto& b=board_;
         return b.linearRom && b.separateLinearSram && !c.externalProfile && !c.special && !c.capacityUncertain &&
@@ -76,7 +98,7 @@ class SramSource final : public sb::ReadOnlySource {
     }
     bool ready() {
         if (!bound_ || revoked_) return false;
-        if (stopWrite(stop_) || !active() || !mapping()) revoked_=true;
+        if (stopWrite(stop_) || !active() || !mapping() || !sameHeader()) revoked_=true;
         return !revoked_;
     }
 public:
@@ -132,7 +154,7 @@ public:
         }
         old_rom::Lease lease{e.session,seen_.generation,seen_.operation,board_.physicalBytes,
                              cart_.romLimit,board_.linearRom,seen_.readArray};
-        old_rom::BusReader reader(bus_,lease,checkRom,this);
+        ComparedRom reader(*this,lease);
         r.rom=old_rom::verify(reader,lease,oldFile,cb,stop_);
         if (r.rom.status!=old_rom::Status::Matched) {r.state=State::OldImage;return r;}
         const auto& image=r.rom.image;

@@ -21,9 +21,14 @@ void check(bool ok,const char* what){
 struct Device:FakeBus {
     uint32_t reads=0,words=0,serial=0,limit=0,loseAt=0,changeAt=0;
     bool connected=true;
-    uint16_t readRom(uint32_t w) override {++words;return FakeBus::readRom(w);}
+    uint32_t driftWord=0, driftByte=0;
+    uint16_t readRom(uint32_t w) override {++words;
+        const auto value=FakeBus::readRom(w);
+        if(words==driftWord)rom[0]^=1;
+        return value;}
     uint8_t readSave(uint32_t a) override {
         assert(a<limit && connected);++reads;
+        if(reads==driftByte)rom[95]^=0x8000;
         if(reads==loseAt)connected=false;
         if(reads==changeAt)save[a]^=1;
         return FakeBus::readSave(a);
@@ -175,6 +180,31 @@ int main(){
             if(i==3)stop.requested=true;else b.save.back()^=1;
             check(!sb::prerequisitePassed(sb::verifyPrerequisite(fs,src,r.attempt,&r.backup.receipt)),"gate rejects change");
         }
+        clean();
+    }
+    // Same monitor, board, NOR geometry and SAVE. Only the ROM changes.
+    for(unsigned phase=0;phase<4;++phase){
+        reset();
+        const auto first=b.rom[0],last=b.rom[95];
+        if(phase==0)b.driftWord=cart.romLimit/2; // after final comparison word
+        if(phase==1)b.driftByte=17;              // first backup block
+        if(phase==2)b.driftByte=2*b.limit;       // last byte on reopen
+        SramSource src(b,cart,s,Monitor::live,&monitor);
+        auto r=src.capture({profile},ordinary.file,fs,path());
+        if(phase<3){
+            check(r.rom.status==old_rom::Status::Matched,"initial comparison complete");
+            check(!r.backup.receipt.valid() && r.state==State::Backup,"silent ROM change revokes capture");
+            check(b.reads==(phase==0?0u:phase==1?1024u:2*b.limit),"no next block after ROM drift");
+        }else{
+            check(r.state==State::Captured,"stable until prerequisite");
+            b.rom[0xac/2]^=1;
+            check(sb::verifyPrerequisite(fs,src,r.attempt,&r.backup.receipt)==sb::Status::Stale,
+                  "changed game code invalidates receipt");
+            b.rom[0xac/2]^=1;
+        }
+        b.driftWord=b.driftByte=0;b.rom[0]=first;b.rom[95]=last;
+        uint8_t x=0;
+        check(src.readAt(0,&x,1)<0,"restored header cannot revive revoked operation");
         clean();
     }
     std::filesystem::remove_all(tmp);
