@@ -207,6 +207,79 @@ int main(){
         check(src.readAt(0,&x,1)<0,"restored header cannot revive revoked operation");
         clean();
     }
+    enum class Scenario { Ok, Error, Cancel, CancelLate, Swap, Policy, BadRom, BadTail,
+                          ChangedSave, Missing, Truncated, Unbound, NoStop, NoPolicy };
+    using S=Scenario;
+    struct Command {
+        S scenario;
+        Device& device;
+        Monitor& monitor;
+        WriteStop& stop;
+        FILE* file;
+        sb::FileOps& files;
+        SramSource* source=nullptr;
+        unsigned policies=0,calls=0;
+        static bool allowed(void* ctx,const Bus& bus,const Cart& cart,const sb::Attempt& attempt){
+            auto& c=*static_cast<Command*>(ctx);
+            ++c.policies;
+            check(&bus==&c.device && &cart==c.monitor.cart &&
+                  attempt.operation==c.monitor.seen.operation,"bound action identity");
+            check(c.device.reads==3*c.device.limit,"verified bytes before policy");
+            check(c.source->dispatch(c.file,c.files)==Dispatch::Unavailable,"no recursion during policy");
+            if(c.scenario==S::CancelLate)c.stop.requested=true;
+            if(c.scenario==S::Swap)++c.monitor.seen.generation;
+            return c.scenario!=S::Policy;
+        }
+        static bool first(void* ctx,Bus& bus){
+            auto& c=*static_cast<Command*>(ctx);
+            ++c.calls;
+            check(&bus==&c.device && c.policies==1,"dispatch bound bus after policy");
+            bus.writeSave(0,0x52); // FakeBus only
+            check(c.source->dispatch(c.file,c.files)==Dispatch::Unavailable,"no recursion from command");
+            return c.scenario!=S::Error;
+        }
+    };
+    for(auto scenario:{S::Ok,S::Error,S::Cancel,S::CancelLate,S::Swap,S::Policy,S::BadRom,
+                       S::BadTail,S::ChangedSave,S::Missing,S::Truncated,S::Unbound,S::NoStop,S::NoPolicy}){
+        reset();
+        WriteStop stop;
+        Command cmd{scenario,b,monitor,stop,ordinary.file,fs};
+        FirstAction action{&cmd,Command::allowed,Command::first};
+        if(scenario==S::Unbound)action={};
+        if(scenario==S::NoPolicy)action.allowed=nullptr;
+        SramSource src(b,cart,s,Monitor::live,&monitor,scenario==S::NoStop?nullptr:&stop,action);
+        cmd.source=&src;
+        check(src.dispatch(ordinary.file,fs)==Dispatch::Unavailable,"no dispatch before capture");
+        const auto r=src.capture({profile},ordinary.file,fs,path());
+        check(r.state==State::Captured && b.saveWrites==0,"capture never dispatches");
+        const auto copy=r.backup.receipt;
+        const auto originalByte=b.save[0];
+        Dispatch expected=Dispatch::Denied;
+        switch(scenario){
+        case S::Ok:expected=Dispatch::Started;break;
+        case S::Error:expected=Dispatch::CommandFailed;break;
+        case S::Cancel:stop.requested=true;expected=Dispatch::Stale;break;
+        case S::CancelLate:case S::Swap:expected=Dispatch::Stale;break;
+        case S::BadRom:b.rom[512]^=1;expected=Dispatch::OldImage;break;
+        case S::BadTail:b.rom.back()^=1;expected=Dispatch::OldImage;break;
+        case S::ChangedSave:b.save[0]^=1;expected=Dispatch::Backup;break;
+        case S::Missing:std::filesystem::remove(path());expected=Dispatch::Backup;break;
+        case S::Truncated:std::filesystem::resize_file(path(),190);expected=Dispatch::Backup;break;
+        default:break;
+        }
+        check(src.dispatch(ordinary.file,fs)==expected,"dispatch outcome");
+        if(scenario==S::BadRom)b.rom[512]^=1;
+        if(scenario==S::BadTail)b.rom.back()^=1;
+        b.save[0]=originalByte;stop={};monitor.seen=s;
+        const auto words=b.words,reads=b.reads;
+        check(src.dispatch(ordinary.file,fs)==Dispatch::Unavailable,"every result consumes attempt");
+        check(sb::verifyPrerequisite(fs,src,r.attempt,&copy)==sb::Status::Stale,"copied receipt cannot revive");
+        check(words==b.words && reads==b.reads,"no bus reads after consumption");
+        const unsigned count=(scenario==S::Ok || scenario==S::Error)?1u:0u;
+        check(cmd.calls==count && b.saveWrites==count,"exact first-command count");
+        b.saveWrites=0;
+        clean();
+    }
     std::filesystem::remove_all(tmp);
-    std::cout<<"PASS #88 SRAM source: "<<cases<<" checks, synthetic board, real B2SV files, no writes to bus\n";
+    std::cout<<"PASS #88 SRAM source: "<<cases<<" checks, synthetic board, real B2SV files, one-shot FakeBus dispatch\n";
 }
