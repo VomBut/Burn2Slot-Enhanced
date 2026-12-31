@@ -74,6 +74,9 @@ class Receipt {
     friend CaptureResult capture(FileOps&, ReadOnlySource&, const Attempt&, const std::string&);
     friend Status verifyPrerequisite(FileOps&, ReadOnlySource&, const Attempt&, const Receipt*);
 public:
+    // File integrity only, after the live SRAM has been modified. Never
+    // substitutes for verifyPrerequisite or authorizes an initial write.
+    bool storedIntact(FileOps&) const;
     bool valid() const { return valid_; }
     const std::string& path() const { return path_; }
     uint32_t crc() const { return crc_; }

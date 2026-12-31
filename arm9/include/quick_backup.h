@@ -42,7 +42,51 @@ class QuickBackup final : private Bus {
     RomInfo actual_{};
     SramSource source_;
     bool used_=false, entering_=false, opened_=false, failed_=false;
-    bool save_=false;
+    bool save_=false, clearedPhase_=false;
+    sb::Receipt receipt_{};
+    sb::Identity original_{};
+    static bool current(void* ctx,const old_rom::Lease&) {
+        auto& q=*static_cast<QuickBackup*>(ctx);
+        return !q.failed_ && !q.stop_.requested && !q.stop_.stopped &&
+               q.live_(q.context_,q.bus_,q.scan_,q.seen_);
+    }
+    // Only sectors covered by the final programRomImpl verification belong
+    // to the new image. Other sectors can still hold NOR test markers.
+    bool newRomMatches(const old_rom::Lease& lease) {
+        const uint32_t sector=scan_.cfi.regions[0].bytes;
+        const uint32_t end=((selected_.bytes+sector-1)/sector)*sector;
+        if(end>lease.mappedBytes || ferror(target_) || fseek(target_,0,SEEK_SET)) return false;
+        std::array<uint8_t,4096> buf{};
+        uint32_t crc=0xffffffffu;
+        for(uint32_t pos=0;pos<end;pos+=buf.size()) {
+            if(stopWrite(&stop_) || !current(this,lease)) return false;
+            const uint32_t n=std::min<uint32_t>(buf.size(),end-pos);
+            const uint32_t len=pos<selected_.bytes?std::min(n,selected_.bytes-pos):0;
+            buf.fill(0xff);
+            if(len && fread(buf.data(),1,len,target_)!=len) return false;
+            crc=crc32Update(crc,buf.data(),len);
+            if(!bus_.matchesRom(pos/2,n/2,buf.data())) return false;
+        }
+        return fgetc(target_)==EOF && !ferror(target_) && (crc^0xffffffffu)==selected_.crc;
+    }
+    // SRAM test -> NOR still has the old image. NOR -> SAVE clear must
+    // instead have the new image. Neither phase has the original SRAM.
+    bool transition(bool toSave) {
+        if(clearedPhase_ || explicitNoSave(selected_) || stopWrite(&stop_)) return false;
+        const old_rom::Lease lease{seen_.session,seen_.generation,seen_.operation,
+            scan_.cfi.bytes,scan_.romLimit,source_.retainsMapping(),seen_.readArray};
+        if(!old_rom::valid(lease) || !current(this,lease)) return false;
+        if(toSave) {
+            if(!newRomMatches(lease)) return false;
+        } else {
+            old_rom::BusReader reader(bus_,lease,current,this);
+            const auto checked=old_rom::verify(reader,lease,old_,nullptr,&stop_);
+            if(checked.status!=old_rom::Status::Matched || checked.image.bytes!=original_.romBytes ||
+               checked.image.crc!=original_.romCrc || !recheck(this)) return false;
+        }
+        return receipt_.storedIntact(files_) && current(this,lease) && source_.retainsMapping() &&
+               !stop_.requested && !stop_.stopped;
+    }
     uint32_t address_=0;
     uint16_t value_=0;
     Dispatch result_=Dispatch::Unavailable;
@@ -71,12 +115,19 @@ class QuickBackup final : private Bus {
     }
     void send(bool save,uint32_t address,uint16_t value) {
         if(failed_) return;
+        if(entering_){failed_=true;return;}
         if(opened_) {
+            if(save!=save_) {
+                entering_=true;
+                const bool ok=transition(save);
+                entering_=false;
+                if(!ok || failed_){failed_=true;stop_.requested=true;return;}
+                save_=save;clearedPhase_=save;
+            }
             if(save) bus_.writeSave(address,uint8_t(value));
             else bus_.writeRom(address,value);
             return;
         }
-        if(entering_){failed_=true;return;}
         entering_=true;save_=save;address_=address;value_=value;
         result_=source_.dispatch(old_,files_);
         entering_=false;
@@ -107,6 +158,8 @@ public:
         const auto backup=source_.capture(catalog,old_,files_,path,cb);
         if(backup.state!=State::Captured || !matches(analyzeRom(target_,nullptr,"TARGET",&stop_)))
             return false;
+        receipt_=backup.backup.receipt;
+        original_=backup.attempt.old;
         work=scan_;
         const bool ok=quickProgramSramFromFile(*this,work,target_,actual_,cb,nullptr,nullptr,&stop_);
         return ok && opened_ && !failed_ && matches(actual_);

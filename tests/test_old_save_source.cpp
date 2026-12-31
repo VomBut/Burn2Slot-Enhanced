@@ -282,7 +282,7 @@ int main(){
     }
     // Run the actual Quick implementation with a synthetic Slot-2 bus.
     // Change state after Quick's CHECK ROM, immediately before preparation.
-    enum class Fault { Stable, Cancel, Generation, Target, OldTail, Backup, Save };
+    enum class Fault { Stable, Cancel, Generation, Target, OldTail, Backup, Save, Geometry };
     struct Injection {
         Fault fault;Device& dev;Monitor& monitor;WriteStop& stop;
         FILE* target;std::string path;bool fired=false;
@@ -298,7 +298,10 @@ int main(){
         case Fault::Target:
             check(!fseek(i.target,512,SEEK_SET) && fputc(0,i.target)==0 && !fflush(i.target),"late SD mutation");
             break;
-        case Fault::OldTail:i.dev.rom.back()^=1;break;
+        case Fault::OldTail:
+            if(!strcmp(label,"SAVE CLEAR"))i.dev.rom[512]^=1;
+            else i.dev.rom.back()^=1;
+            break;
         case Fault::Backup:std::filesystem::resize_file(i.path,189);break;
         case Fault::Save:i.dev.save.back()^=1;break;
         default:break;
@@ -311,7 +314,7 @@ int main(){
         auto scan=inspect(dev,true,nullptr,false);
         const auto writes=dev.romWrites;
         dev.limit=SaveWindow;
-        Image target(dev,mode), prior(dev,0);
+        Image target(dev,mode), prior(dev,1-mode);
         auto selected=analyzeRom(target.file);
         ++s.operation;
         Monitor mon{&dev,&scan,s};WriteStop stop;Cart work;
@@ -335,6 +338,65 @@ int main(){
         mon.seen=s;stop={};
         QuickBackup again(dev,scan,s,Monitor::live,&mon,stop,fs,prior.file,target.file,selected);
         check(!again.run(session,{profile},path(),work) && dev.words==before,"no replay across instances");
+    }
+    // The old SRAM contents are already gone at both boundaries. Compare
+    // the backup to its original payload, never to the new test pattern.
+    struct Boundary {
+        Fault fault;Device& dev;Monitor& mon;WriteStop& stop;FILE* target;Cart& scan;
+        std::string path;const char* label;
+        unsigned rom=0,save=0;
+        bool fired=false;
+    };
+    static Boundary* edge=nullptr;
+    auto change=[](const char* label,uint32_t done,uint32_t){
+        auto& i=*edge;
+        if(done || i.fired || strcmp(label,i.label))return;
+        i.fired=true;i.rom=i.dev.romWrites;i.save=i.dev.saveWrites;
+        switch(i.fault){
+        case Fault::Cancel:i.stop.requested=true;break;
+        case Fault::Generation:++i.mon.seen.generation;break;
+        case Fault::Geometry:i.scan.device^=1;break;
+        case Fault::Target:
+            check(!fseek(i.target,512,SEEK_SET) && fputc(0,i.target)==0 && !fflush(i.target),"late target mutation");
+            break;
+        case Fault::OldTail:
+            if(!strcmp(label,"SAVE CLEAR"))i.dev.rom[512]^=1;
+            else i.dev.rom.back()^=1;
+            break;
+        case Fault::Backup:{
+            std::fstream file(i.path,std::ios::in|std::ios::out|std::ios::binary);
+            file.seekg(188);const int before=file.get();
+            check(before!=EOF,"payload present");
+            file.seekp(188);file.put(char(before^1));
+            check(bool(file),"damage backup");break;
+        }
+        default:break;
+        }
+    };
+    for(bool clear:{false,true})for(auto fault:{Fault::Generation,Fault::Target,Fault::OldTail,
+                                               Fault::Backup,Fault::Geometry,Fault::Cancel}){
+        Device dev;auto scan=inspect(dev,true,nullptr,false);
+        const auto commandsBefore=dev.romWrites;
+        dev.limit=SaveWindow;
+        Image target(dev,0),prior(dev,1);
+        const auto originalSave=dev.save;
+        auto selected=analyzeRom(target.file);
+        ++s.operation;
+        Monitor mon{&dev,&scan,s};WriteStop stop;Cart work;
+        Boundary event{fault,dev,mon,stop,target.file,scan,path(),clear?"SAVE CLEAR":"NOR MARK"};
+        edge=&event;
+        QuickBackup q(dev,scan,s,Monitor::live,&mon,stop,fs,prior.file,target.file,selected);
+        bool ok=q.run(session,{profile},path(),work,change);
+        check(event.fired && event.save && q.dispatchResult()==Dispatch::Started,"transition after SAVE test");
+        check(clear ? event.rom>commandsBefore : event.rom==commandsBefore,"right operation boundary");
+        if(ok || work.programmed)std::cerr<<event.label<<" fault="<<int(fault)<<"\n";
+        check(!ok && !work.programmed,"reject changed evidence after first command");
+        check(dev.romWrites==event.rom && dev.saveWrites==event.save,"zero further writes");
+        if(fault!=Fault::Backup){
+            auto saved=bytes(path());
+            check(saved.size()==192+originalSave.size() &&
+                  std::equal(originalSave.begin(),originalSave.end(),saved.begin()+188),"old SAVE preserved");
+        }
     }
     std::filesystem::remove_all(tmp);
     std::cout<<"PASS #88 SRAM source: "<<cases<<" checks, synthetic board, real B2SV files, one-shot FakeBus dispatch\n";

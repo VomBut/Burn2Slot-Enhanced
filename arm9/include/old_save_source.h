@@ -121,6 +121,9 @@ public:
     SramSource(Bus& bus,const Cart& cart,const Observation& seen,Live live,void* ctx,
                WriteStop* stop=nullptr,FirstAction action={})
         :bus_(bus),cart_(cart),seen_(seen),live_(live),ctx_(ctx),stop_(stop),action_(action){}
+    // A negative check for later phase boundaries only. This cannot
+    // reactivate a reader or establish liveness after dispatch.
+    bool retainsMapping() const {return receipt_.valid() && mapping();}
     SramSource(const SramSource&)=delete;
     SramSource& operator=(const SramSource&)=delete;
     bool current(const sb::Attempt& a) override {

@@ -131,7 +131,7 @@ Status writePayload(FileOps& f, int fd, ReadOnlySource& src, const Attempt& a, u
     if (!f.sync(fd)) return Status::FileSync;
     return src.current(a) ? Status::Verified : Status::Stale;
 }
-Status comparePayload(FileOps& f, int fd, ReadOnlySource& src, const Attempt& a, uint32_t expected) {
+Status comparePayload(FileOps& f, int fd, ReadOnlySource* src, const Attempt& a, uint32_t expected) {
     const auto want=header(a);
     Header got{};
     auto s=readExact(f,fd,got.data(),got.size());
@@ -141,17 +141,21 @@ Status comparePayload(FileOps& f, int fd, ReadOnlySource& src, const Attempt& a,
     uint32_t crc=0xffffffffu;
     for (uint32_t off=0;off<a.old.bytes;) {
         const size_t n=std::min<size_t>(Chunk,a.old.bytes-off);
-        if (!src.current(a)) return Status::Stale;
+        if (src && !src->current(a)) return Status::Stale;
         s=readExact(f,fd,fileBytes.data(),n);
         if (s!=Status::Verified) return s;
-        s=sourceExact(src,a,off,sourceBytes.data(),n);
-        if (s!=Status::Verified) return s;
-        if (std::memcmp(fileBytes.data(),sourceBytes.data(),n)!=0) return Status::ContentMismatch;
+        if (src) {
+            s=sourceExact(*src,a,off,sourceBytes.data(),n);
+            if (s!=Status::Verified) return s;
+            if (std::memcmp(fileBytes.data(),sourceBytes.data(),n)!=0) return Status::ContentMismatch;
+        }
         crc=crc32Update(crc,fileBytes.data(),n);
         off+=uint32_t(n);
     }
-    s=sourceEof(src,a);
-    if (s!=Status::Verified) return s;
+    if (src) {
+        s=sourceEof(*src,a);
+        if (s!=Status::Verified) return s;
+    }
     uint8_t tail[4], wantTail[4];le32(wantTail,expected);
     s=readExact(f,fd,tail,sizeof(tail));
     if (s!=Status::Verified) return s;
@@ -160,13 +164,13 @@ Status comparePayload(FileOps& f, int fd, ReadOnlySource& src, const Attempt& a,
     uint8_t extra=0;const auto n=f.read(fd,&extra,1);
     if (n<0) return Status::FileRead;
     if (n!=0) return Status::FileLength;
-    return src.current(a) ? Status::Verified : Status::Stale;
+    return (!src || src->current(a)) ? Status::Verified : Status::Stale;
 }
 Status reopenVerify(FileOps& f, ReadOnlySource& src, const Attempt& a, const std::string& path, uint32_t crc) {
     if (!src.current(a)) return Status::Stale;
     int fd=f.openRead(path.c_str());
     if (fd<0) return Status::FileOpen;
-    auto s=closeChecked(f,fd,comparePayload(f,fd,src,a,crc));
+    auto s=closeChecked(f,fd,comparePayload(f,fd,&src,a,crc));
     if (s!=Status::Verified) return s;
     return src.current(a) ? Status::Verified : Status::Stale;
 }
@@ -201,6 +205,12 @@ CaptureResult capture(FileOps& f, ReadOnlySource& src, const Attempt& a, const s
     if (s!=Status::Verified) return {s,{}};
     Receipt receipt;receipt.valid_=true;receipt.attempt_=a;receipt.path_=path;receipt.crc_=crc;
     return {Status::Verified,receipt};
+}
+bool Receipt::storedIntact(FileOps& f) const {
+    if (!valid_ || !validPath(path_)) return false;
+    const int fd=f.openRead(path_.c_str());
+    if (fd<0) return false;
+    return closeChecked(f,fd,comparePayload(f,fd,nullptr,attempt_,crc_))==Status::Verified;
 }
 Status verifyPrerequisite(FileOps& f, ReadOnlySource& src, const Attempt& a, const Receipt* receipt) {
     const auto s=checkAttempt(src,a);
