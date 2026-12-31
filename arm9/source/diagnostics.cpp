@@ -120,8 +120,20 @@ static void passiveSave(Bus& b,Cart& c){
 bool loadProfiles(FILE* fp,ExternalProfiles& result){
     result.clear(); if(!fp)return false;
     ExternalProfiles parsed; char line[160]; unsigned lines=0;
-    while(fgets(line,sizeof(line),fp)){
-        if(++lines>128||(!strchr(line,'\n')&&!feof(fp)))return false;
+    for(;;){
+        // Read actual bytes before introducing our own C-string terminator.
+        // Keep the previous bound: at most 158 non-LF bytes per line.
+        size_t len=0; int ch;
+        while((ch=fgetc(fp))!=EOF&&ch!='\n'){
+            if(ch==0||len>=sizeof(line)-2)return false;
+            line[len++]=static_cast<char>(ch);
+        }
+        if(ch==EOF){
+            if(ferror(fp))return false;
+            if(!len)break;
+        }
+        if(++lines>128)return false;
+        line[len]='\0';
         char* tok[8]={}; unsigned n=0;
         for(char* t=strtok(line," \t\r\n");t;t=strtok(nullptr," \t\r\n")){
             if(*t=='#')break;
