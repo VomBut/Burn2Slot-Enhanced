@@ -64,11 +64,52 @@ enum class Status {
     UnsupportedGame, ReferenceTooLarge, ReferenceChanged, ReadFailed,
     ImageMismatch, NonErasedTail
 };
+// Only the independently mapped, separate SRAM path supplies a sector
+// size. Default verification still requires an entirely erased tail.
+// Match testNor pass 2 (low or high) or testNorAuto (both sets), never
+// mixing layouts between sectors. This proves content, not provenance.
+enum class Tail : uint8_t { Erased=1, Low=2, High=4, Disjoint=8 };
+class TailCheck {
+    uint32_t sector_,start_;
+    static constexpr unsigned all=unsigned(Tail::Erased)|unsigned(Tail::Low)|
+                                  unsigned(Tail::High)|unsigned(Tail::Disjoint);
+    unsigned possible_=all;
+    static uint16_t mark(uint32_t index,uint32_t delta) {
+        if(!delta) return uint16_t(0x5400u|index);
+        if(delta==1) return uint16_t(~(0x5400u|index));
+        unsigned bit=0;
+        while(delta>2){delta>>=1;++bit;}
+        return uint16_t(0x3900u|bit);
+    }
+public:
+    TailCheck(uint32_t bytes,uint32_t sector):sector_(sector),
+        start_(sector?((bytes+sector-1)/sector)*sector:bytes){}
+    bool accept(uint32_t offset,uint16_t got) {
+        if(!sector_ || offset<start_) return got==0xffff;
+        const uint32_t low=(offset & (sector_-1))/2;
+        const uint32_t high=(sector_/2-1)^low;
+        const bool a=!(low & (low-1)), b=!(high & (high-1));
+        if(!a && !b) return got==0xffff;
+        // Marker sites are disjoint for the validated sector sizes.
+        const uint16_t v=mark(offset/sector_,a?low:high);
+        unsigned keep=0;
+        if(got==0xffff) keep=unsigned(Tail::Erased)|unsigned(a?Tail::High:Tail::Low);
+        if(got==uint16_t(~v))
+            keep|=a ? unsigned(Tail::Low) : (unsigned(Tail::High)|unsigned(Tail::Disjoint));
+        if(a && got==v) keep|=unsigned(Tail::Disjoint);
+        possible_&=keep;
+        return possible_!=0;
+    }
+    // After all words of at least one whole sector exactly one bit
+    // survives. No whole sectors means only erased padding was checked.
+    Tail layout() const {return possible_==all?Tail::Erased:Tail(possible_);}
+};
 struct Result {
     Status status = Status::InvalidLease;
     // Only Matched contains a RomInfo; never turn a partial scan into a receipt.
     RomInfo image{};
     uint32_t offset = 0; // first failing/unread byte, or full scan length
+    Tail tail=Tail::Erased;
 };
 inline const char* statusText(Status s) {
     switch (s) {
@@ -91,15 +132,18 @@ inline const char* statusText(Status s) {
 // An exact, known ordinary OLD game is a candidate for subsequent SAVE
 // evidence. Require independent verified full geometry and compare all
 // words, including erased padding. A patched/unknown image, corrupt file,
-// non-erased tail (possible Batteryless SAVE), RTC or 32MiB mapping is held.
+// unexplained tail (possible Batteryless SAVE), RTC or 32MiB mapping is held.
 // This intentionally does not return oldNoSaveProven: even exact None/0
 // of the old game is not evidence that physical SAVE bytes are disposable.
 // A match must be re-established against current evidence before first
 // destructive action; never persist/reuse this result across operations.
 inline Result verify(ReadOnlyRom& source, const Lease& lease, FILE* reference,
-                     Progress progress = nullptr, WriteStop* stop = nullptr) {
+                     Progress progress = nullptr, WriteStop* stop = nullptr,
+                     uint32_t sectorBytes = 0) {
     auto fail = [](Status s, uint32_t off = 0) { return Result{s, {}, off}; };
-    if (!valid(lease)) return fail(Status::InvalidLease);
+    if (!valid(lease) || (sectorBytes && (sectorBytes<4096 || sectorBytes>512*KiB ||
+        (sectorBytes & (sectorBytes-1)) || lease.physicalBytes%sectorBytes ||
+        lease.physicalBytes/sectorBytes>1024))) return fail(Status::InvalidLease);
     if (stopWrite(stop)) return fail(Status::Cancelled);
     if (!source.current(lease)) return fail(Status::Stale);
     const RomInfo image = analyzeRom(reference, progress, "OLD ROM FILE", stop);
@@ -112,6 +156,8 @@ inline Result verify(ReadOnlyRom& source, const Lease& lease, FILE* reference,
     if (image.rtcHint || !knownSaveSize(image.save)) return fail(Status::UnsupportedGame);
     if (fseek(reference, 0, SEEK_SET) || ferror(reference)) return fail(Status::ReferenceChanged);
 
+    const bool ordinary=explicitNoSave(image) || image.save.type==SaveType::Sram;
+    TailCheck tail(image.bytes,ordinary?sectorBytes:0);
     constexpr uint32_t Chunk = 4096;
     std::array<uint8_t, Chunk> bytes{};
     uint32_t crc = 0xffffffffu, off = 0;
@@ -165,7 +211,9 @@ inline Result verify(ReadOnlyRom& source, const Lease& lease, FILE* reference,
             if (!source.readWord((off+i)/2, got))
                 return fail(source.current(lease) ? Status::ReadFailed : Status::Stale, off+i);
             const uint16_t want = uint16_t(bytes[i]) | (uint16_t(bytes[i+1]) << 8);
-            if (got != want) {
+            if (off+i>=image.bytes && sectorBytes) {
+                if (!tail.accept(off+i,got)) return fail(Status::NonErasedTail,off+i);
+            } else if (got != want) {
                 const uint32_t bad = off+i+((got & 0xff) == (want & 0xff) ? 1u : 0u);
                 return fail(bad < image.bytes ? Status::ImageMismatch : Status::NonErasedTail, bad);
             }
@@ -180,6 +228,6 @@ inline Result verify(ReadOnlyRom& source, const Lease& lease, FILE* reference,
         return fail(Status::ReferenceChanged, off);
     if (stopWrite(stop)) return fail(Status::Cancelled, off);
     if (!source.current(lease)) return fail(Status::Stale, off);
-    return {Status::Matched, image, off};
+    return {Status::Matched, image, off, tail.layout()};
 }
 } // namespace b2se::old_rom

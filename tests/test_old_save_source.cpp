@@ -334,6 +334,33 @@ int main(){
             check(dev.romWrites==writes && !dev.saveWrites && !dev.erasures &&
                   !dev.programs && !dev.serial && !dev.bufferCount,"no active command escaped");
         }
+        if(f==Fault::Stable){
+            // Same physical contents, a new scan and insertion epoch. Reuse
+            // the existing files in reverse order, never reinstall a fixture.
+            const auto initialErase=dev.erasures;
+            auto nextScan=inspect(dev,true,nullptr,false);
+            Observation next=s;next.session+=100;next.operation=1;
+            QuickSession fresh(next.session);
+            Monitor nextMon{&dev,&nextScan,next};WriteStop nextStop;Cart nextWork;
+            QuickBackup second(dev,nextScan,next,Monitor::live,&nextMon,nextStop,fs,
+                               target.file,prior.file,analyzeRom(prior.file));
+            const auto nextPath=std::string(tmp)+"/R000000"+std::to_string(mode)+".BAK";
+            check(second.run(fresh,{profile},nextPath,nextWork) && nextWork.programmed,"second Quick on same cartridge");
+            std::vector<uint8_t> expected(MiB);rewind(prior.file);
+            check(fread(expected.data(),1,MiB,prior.file)==MiB && dev.matchesRom(0,MiB/2,expected.data()),"second target exact");
+            check(dev.erasures>initialErase && std::filesystem::exists(nextPath),"second independent backup");
+            check(initialErase==72 && dev.erasures-initialErase==73 &&
+                  nextWork.norFirstPassSkipped==63 && nextWork.norMarkerBaseWord==65535,
+                  "one nonblank high site sector on second pass");
+            auto thirdScan=inspect(dev,true,nullptr,false);
+            ++next.session;
+            Monitor thirdMon{&dev,&thirdScan,next};
+            SramSource third(dev,thirdScan,next,Monitor::live,&thirdMon);
+            auto thirdResult=third.capture({profile},prior.file,fs,std::string(tmp)+"/H000000"+std::to_string(mode)+".BAK");
+            check(thirdResult.state==State::Captured && thirdResult.rom.tail==old_rom::Tail::High,
+                  "high markers left by actual second Quick");
+            std::cout<<"repeat mode "<<mode<<" erases "<<initialErase<<" then "<<dev.erasures-initialErase<<std::endl;
+        }
         const auto before=dev.words;
         mon.seen=s;stop={};
         QuickBackup again(dev,scan,s,Monitor::live,&mon,stop,fs,prior.file,target.file,selected);
@@ -397,6 +424,69 @@ int main(){
             check(saved.size()==192+originalSave.size() &&
                   std::equal(originalSave.begin(),originalSave.end(),saved.begin()+188),"old SAVE preserved");
         }
+    }
+    // Generate marker sets with the production algorithms, not with the
+    // reader's own formula. Only the synthetic game sectors are replaced.
+    {
+        Device dev;
+        auto scan=inspect(dev,true,nullptr,false);
+        dev.limit=SaveWindow;
+        Image game(dev,0);
+        constexpr uint32_t start=MiB/2, span=128*KiB/2;
+        const std::vector<uint16_t> prefix(dev.rom.begin(),dev.rom.begin()+start);
+        auto marked=[&](bool disjoint){
+            auto tmpCart=scan;
+            if(disjoint)check(testNorAuto(dev,tmpCart,nullptr),"create disjoint markers");
+            else check(testNor(dev,tmpCart,false,nullptr),"create ordinary markers");
+            std::copy(prefix.begin(),prefix.end(),dev.rom.begin());
+            return dev.rom;
+        };
+        const auto low=marked(false);
+        const auto both=marked(true);
+        const auto writes=dev.romWrites;
+        auto probe=[&](old_rom::Tail expected,bool valid){
+            ++s.operation;Monitor mon{&dev,&scan,s};
+            SramSource src(dev,scan,s,Monitor::live,&mon);
+            const auto reads=dev.reads;
+            const auto result=src.capture({profile},game.file,fs,path());
+            if(valid){
+                check(result.state==State::Captured && result.rom.tail==expected,"complete layout");
+            }else{
+                check(result.rom.status==old_rom::Status::NonErasedTail &&
+                      dev.reads==reads && !std::filesystem::exists(path()),"block before SAVE");
+            }
+            check(dev.romWrites==writes && !dev.saveWrites && !dev.serial,"scan is read only");
+        };
+        using Tail=old_rom::Tail;
+        probe(Tail::Disjoint,true);
+        dev.rom.back()^=1;probe(Tail::Disjoint,false);
+        dev.rom=both;dev.rom[start+123]=0x4241;probe(Tail::Disjoint,false);
+        dev.rom=both;std::copy_n(low.begin()+start,span,dev.rom.begin()+start);
+        probe(Tail::Disjoint,false); // switching layouts between sectors
+        dev.rom=low;probe(Tail::Low,true);
+        ++s.operation;Monitor mon{&dev,&scan,s};WriteStop stop;
+        FirstAction action{nullptr,[](void*,const Bus&,const Cart&,const sb::Attempt&){return true;},
+                           [](void*,Bus&){return true;}};
+        SramSource bound(dev,scan,s,Monitor::live,&mon,&stop,action);
+        check(bound.capture({profile},game.file,fs,path()).state==State::Captured,"bind low markers");
+        dev.rom=both;
+        check(bound.dispatch(game.file,fs)==Dispatch::OldImage,"other valid layout is not the same observation");
+        dev.rom=low;
+        dev.rom[start+2]=0xffff;probe(Tail::Low,false);
+        dev.rom=low;dev.rom.back()=0x5341;probe(Tail::Low,false);
+        dev.rom=low;std::fill(dev.rom.begin()+start+span,dev.rom.end(),0xffff);
+        probe(Tail::Low,false);
+        std::fill(dev.rom.begin()+start+1,dev.rom.end(),0xffff);
+        probe(Tail::Low,false); // one correct marker is insufficient
+        old_rom::TailCheck partial(MiB-2,128*KiB);
+        check(!partial.accept(MiB-2,0x5407),"never allow a marker inside partial sector");
+        const old_rom::Lease lease{s.session,s.generation,s.operation,8*MiB,8*MiB,true,true};
+        old_rom::BusReader reader(dev,lease,[](void*,const old_rom::Lease&){return true;},nullptr);
+        dev.rom=low;
+        check(old_rom::verify(reader,lease,game.file).status==old_rom::Status::NonErasedTail,
+              "default reader stays strict");
+        check(old_rom::verify(reader,lease,game.file,nullptr,nullptr,6144).status==old_rom::Status::InvalidLease,
+              "invalid sector size");
     }
     std::filesystem::remove_all(tmp);
     std::cout<<"PASS #88 SRAM source: "<<cases<<" checks, synthetic board, real B2SV files, one-shot FakeBus dispatch\n";

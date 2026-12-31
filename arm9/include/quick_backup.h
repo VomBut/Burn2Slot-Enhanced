@@ -45,6 +45,7 @@ class QuickBackup final : private Bus {
     bool save_=false, clearedPhase_=false;
     sb::Receipt receipt_{};
     sb::Identity original_{};
+    old_rom::Tail tail_=old_rom::Tail::Erased;
     static bool current(void* ctx,const old_rom::Lease&) {
         auto& q=*static_cast<QuickBackup*>(ctx);
         return !q.failed_ && !q.stop_.requested && !q.stop_.stopped &&
@@ -80,8 +81,9 @@ class QuickBackup final : private Bus {
             if(!newRomMatches(lease)) return false;
         } else {
             old_rom::BusReader reader(bus_,lease,current,this);
-            const auto checked=old_rom::verify(reader,lease,old_,nullptr,&stop_);
-            if(checked.status!=old_rom::Status::Matched || checked.image.bytes!=original_.romBytes ||
+            const auto checked=old_rom::verify(reader,lease,old_,nullptr,&stop_,scan_.cfi.regions[0].bytes);
+            if(checked.status!=old_rom::Status::Matched || checked.tail!=tail_ ||
+               checked.image.bytes!=original_.romBytes ||
                checked.image.crc!=original_.romCrc || !recheck(this)) return false;
         }
         return receipt_.storedIntact(files_) && current(this,lease) && source_.retainsMapping() &&
@@ -160,6 +162,7 @@ public:
             return false;
         receipt_=backup.backup.receipt;
         original_=backup.attempt.old;
+        tail_=backup.rom.tail;
         work=scan_;
         const bool ok=quickProgramSramFromFile(*this,work,target_,actual_,cb,nullptr,nullptr,&stop_);
         return ok && opened_ && !failed_ && matches(actual_);
