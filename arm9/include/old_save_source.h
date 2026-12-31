@@ -68,6 +68,7 @@ class SramSource final : public sb::ReadOnlySource {
     bool started_=false, revoked_=false, bound_=false;
     sb::Attempt attempt_{};
     Revision board_{};
+    old_rom::Tail tail_=old_rom::Tail::Erased;
     const FirstAction action_;
     sb::Receipt receipt_{};
     bool pending_=false;
@@ -174,8 +175,9 @@ public:
         old_rom::Lease lease{e.session,seen_.generation,seen_.operation,board_.physicalBytes,
                              cart_.romLimit,board_.linearRom,seen_.readArray};
         ComparedRom reader(*this,lease);
-        r.rom=old_rom::verify(reader,lease,oldFile,cb,stop_);
+        r.rom=old_rom::verify(reader,lease,oldFile,cb,stop_,board_.sectorBytes);
         if (r.rom.status!=old_rom::Status::Matched) {r.state=State::OldImage;return r;}
+        tail_=r.rom.tail;
         const auto& image=r.rom.image;
         // Preserve the entire physical window, even for old None or a smaller
         // old game. Refuse a possible protocol conversion or unknown layout.
@@ -211,8 +213,8 @@ public:
             board_.physicalBytes,cart_.romLimit,board_.linearRom,seen_.readArray};
         // Do not replace the original header baseline on recheck.
         old_rom::BusReader reader(bus_,lease,checkRom,this);
-        const auto rom=old_rom::verify(reader,lease,oldFile,cb,stop_);
-        if(rom.status!=old_rom::Status::Matched || rom.image.bytes!=attempt_.old.romBytes ||
+        const auto rom=old_rom::verify(reader,lease,oldFile,cb,stop_,board_.sectorBytes);
+        if(rom.status!=old_rom::Status::Matched || rom.tail!=tail_ || rom.image.bytes!=attempt_.old.romBytes ||
            rom.image.crc!=attempt_.old.romCrc) return finish(Dispatch::OldImage);
         if(sb::verifyPrerequisite(files,*this,attempt_,&receipt_)!=sb::Status::Verified)
             return finish(Dispatch::Backup);
