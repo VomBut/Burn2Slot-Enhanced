@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from B2S_DS_Collect import capture
-from B2S_SD_Check import audit, compare_modes, crc
+from B2S_SD_Check import audit, collect, compare_modes, crc
 import B2S_DS_Collect as collector
 
 
@@ -82,7 +82,10 @@ def run(folder):
                 for key, data in entries.items():
                     out.writestr(key, data)
                 if with_manifest:
-                    out.writestr("intake_manifest.json", json.dumps(m if metadata is None else metadata))
+                    meta = m if metadata is None else metadata
+                    out.writestr("intake_manifest.json", json.dumps(meta))
+                    if meta.get("receipts_included") is True:
+                        out.writestr("receipts.txt", note.read_bytes())
             return target
         def altered():
             return json.loads(json.dumps(m))
@@ -120,7 +123,54 @@ def run(folder):
             (extracted / key).write_bytes(data)
         info = extracted / "intake_manifest.json"
         info.write_text(json.dumps(m), encoding="utf-8")
+        receipt = extracted / "receipts.txt"
+        receipt.write_bytes(note.read_bytes())
         assert comparison(extracted)["comparable"]
+
+        # The same receipt contract applies to extracted packets, without
+        # taking receipt text for a report or following its target.
+        def check_receipt_fault():
+            files, faults = collect(extracted)
+            assert files == src and set(faults) == {"receipts.txt"}
+            result = audit(extracted)
+            assert "receipts.txt" in result["errors"]
+            compared = comparison(extracted)
+            assert not compared["comparable"] and "receipts.txt" in compared["errors"]
+            assert all(not g["passed"] and "receipts.txt" in g["errors"]
+                       for g in compared["groups"].values())
+            assert "receipts.txt" not in result["manifest"]
+
+        receipt.unlink()
+        check_receipt_fault()
+        receipt.write_bytes(note.read_bytes())
+        no_receipt = altered()
+        no_receipt["receipts_included"] = False
+        info.write_text(json.dumps(no_receipt), encoding="utf-8")
+        check_receipt_fault()
+        receipt.unlink()
+        assert comparison(extracted)["comparable"]
+        info.write_text(json.dumps(m), encoding="utf-8")
+        receipt.mkdir()
+        check_receipt_fault()
+        receipt.rmdir()
+        receipt.symlink_to(note)
+        check_receipt_fault()
+        assert receipt.is_symlink()
+        receipt.unlink()
+        receipt.write_bytes(b"x" * (collector.RECEIPTS_LIMIT + 1))
+        check_receipt_fault()
+        receipt.write_bytes(b"x" * collector.RECEIPTS_LIMIT)
+        assert comparison(extracted)["comparable"]
+        receipt.write_bytes(note.read_bytes())
+        other = extracted / "RECEIPTS.TXT"
+        other.write_bytes(note.read_bytes())
+        check_receipt_fault()
+        other.unlink()
+        assert comparison(extracted)["comparable"]
+        assert receipt.read_bytes() == note.read_bytes()
+        assert all((extracted / k).read_bytes() == v for k, v in src.items())
+        print("PASS M09-02b: extracted receipt missing/extra/directory/link/oversize/case duplicate, exact limit and controls, no report loss")
+
         info.write_text("{", encoding="utf-8")
         assert not comparison(extracted)["comparable"]
         with info.open("wb") as f:

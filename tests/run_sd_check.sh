@@ -36,6 +36,7 @@ SAMPLES="$build/files" "$build/session"
 python3 -B tests/test_sd_check.py "$build/files"
 python3 -B tests/test_sd_modes.py "$build/files"
 python3 -B tests/test_ds_packet.py "$build/files"
+python3 -B tests/test_intake_receipts.py --fixtures "$build/files"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include \
     arm9/source/diagnostics.cpp arm9/source/report.cpp tests/test_report_contract.cpp -o "$build/contract"
 python3 -B tests/test_report_contract.py "$build/files" "$build/contract"
