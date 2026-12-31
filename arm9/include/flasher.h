@@ -8,6 +8,8 @@ enum class NorStep { EraseMark, MarkFirst, MarkSecond, EraseSecond, Mapping, Ver
 using NorProgress=void(*)(NorStep,uint32_t,uint32_t);
 bool canProgram(const Cart& c,const RomInfo& r);
 bool canTestNor(const Cart& c);
+// Separate from NOR geometry: Quick may still need to obtain its SAVE result.
+bool norWindowSafe(const Cart& c);
 bool testNor(Bus& b,Cart& c,bool full,Progress cb,Metrics* metrics=nullptr,bool lean=false,WriteStop* stop=nullptr,NorProgress detail=nullptr);
 // Auto-only fast address test: one full verified erase per logical sector,
 // two disjoint complementary walking-marker sets and joint verification.

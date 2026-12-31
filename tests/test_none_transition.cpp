@@ -133,6 +133,54 @@ int main(){
         large.save={SaveType::Eeprom64K,8192,true};large.romTest.bytes=MaxRom;
         check(!canProgram(large,none.info)&&!programRom(b,large,none.fp,none.info,nullptr,why)&&limit.allSame(b),
               "32 MiB EEPROM manual veto");
+        // #160: a smaller logical window must not hide the physical EEPROM overlap.
+        for(uint32_t limit:{MaxRom,16*MiB}){
+            Cart valid=large;
+            valid.profileMin=valid.profileMax=valid.romLimit=valid.romTest.bytes=limit;
+            valid.romTest.passed=true;valid.capacityUncertain=false;
+            valid.save={SaveType::Sram,32*KiB,true};
+            valid.saveTest={};valid.saveTest.attempted=valid.saveTest.passed=true;
+            valid.saveTest.bytes=valid.save.bytes;
+            check(canProgram(valid,none.info)&&canProgram(valid,sram.info),"tested SRAM remains eligible");
+            auto flash=valid;flash.save={SaveType::Flash64K,64*KiB,true,0xbfd4};
+            flash.saveTest.bytes=flash.save.bytes;
+            check(canProgram(flash,none.info),"known Flash mapping");
+            for(unsigned scenario=0;scenario<13;++scenario){
+                Cart invalid=valid;
+                switch(scenario){
+                case 0: invalid.save={};break;
+                case 1: invalid.save={SaveType::None,0,true};break;
+                case 2: invalid.save={SaveType::Eeprom4K,512,true};break;
+                case 3: invalid.save={SaveType::Eeprom64K,8192,true};break;
+                case 4: invalid.save={SaveType::EepromUnknown,0,true};break;
+                case 5: invalid.save.tested=false;break;
+                case 6: invalid.saveTest.attempted=false;break;
+                case 7: invalid.saveTest.passed=false;break;
+                case 8: invalid.saveTest.bytes/=2;break;
+                case 9: invalid.saveTest.badBits=1;break;
+                case 10: invalid.saveTest.badBytes=1;break;
+                case 11: invalid.save.rawId=0xbfd4;break;
+                case 12: invalid=flash;invalid.save.rawId=0xc209;break;
+                }
+                if(scenario<5)invalid.saveTest.bytes=invalid.save.bytes;
+                Counts start(b);
+                check(canTestNor(invalid)&&!canProgram(invalid,none.info)&&
+                      !programRom(b,invalid,none.fp,none.info,nullptr,why)&&start.allSame(b),
+                      "unknown or conflicting mapping blocked before manual commands");
+                for(int mode=0;mode<3;++mode){
+                    auto attempt=invalid;
+                    const bool ran=mode==2?testNorAuto(b,attempt,nullptr):testNor(b,attempt,mode==1,nullptr);
+                    check(!ran&&!attempt.romTest.passed&&
+                          !strcmp(attempt.romTest.reason,"32 MiB: SAVE mapping unverified")&&
+                          start.allSame(b),"standalone NOR refuses without bus commands");
+                }
+            }
+            Counts start(b);
+            const bool started=fileEntry?quickProgramSramFromFile(b,valid,none.fp,actual,nullptr,observer,detect):
+                                         quickProgramSram(b,valid,none.fp,none.info,nullptr,observer);
+            check(!started&&start.allSame(b)&&valid.operation=="quick: no SAVE 32 MiB window blocked",
+                  "Quick None never borrows manual SRAM evidence");
+        }
         printf("M06-04a %s: %u cumulative checks\n",fileEntry?"file entry":"cached entry",cases);
     }
     printf("PASS M06-04a: %u sequential checks, independent NOR/SAVE/EEPROM counters\n",cases);

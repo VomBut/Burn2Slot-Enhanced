@@ -143,7 +143,7 @@ static const char* sdCacheLabel(){
     return sdCacheBypass?tr("SD: без кэша DVM","SD: DVM cache off"):tr("SD: обычный кэш DVM","SD: default DVM cache");
 }
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.6.3\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.6.3\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.6.4\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.6.4\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -293,10 +293,16 @@ static void scanNor(){
     if(!confirm(tr("Только перезаписываемый\nGBA-картридж.\nНе оригинальный Nintendo.\nКоманды JEDEC/CFI.","Rewritable GBA cart only.\nNot an original Nintendo cart.\nJEDEC/CFI commands.")))return;
     iprintf(tr("\x1b[2JСканирование NOR...\n","\x1b[2JScanning NOR...\n"));idScan();result();
 }
+static bool blockedNorWindow(){
+    if(cart.cfi.bytes!=MaxRom||norWindowSafe(cart))return false;
+    playAlert(Alert::Error);
+    iprintf(tr("\x1b[2J32 МиБ: запись запрещена.\nНет проверки SRAM/FLASH\nили возможна EEPROM.\n","\x1b[2J32 MiB: write blocked.\nSRAM/FLASH not verified\nor EEPROM may be present.\n"));
+    waitKey();return true;
+}
 static void activeNor(bool full){
     if(!confirm(full?tr("ПОЛНЫЙ NOR-тест.\nСотрёт старую игру.\nМожет идти очень долго.\nТолько обычная линейная NOR.\nНе отключать питание.","FULL NOR TEST.\nOld game will be erased.\nMay take a long time.\nLinear NOR carts only.\nDo not power off."):tr("Тест адресов NOR.\nСотрёт старую игру.\nТолько обычная линейная NOR.\nНе оригинал или мультикарт.","NOR address test.\nOld game will be erased.\nLinear NOR carts only.\nNo original carts or multicarts.")))return;
     if(!cart.commanded&&!idScan()){result();return;}
-    if((cart.save.type==SaveType::Eeprom4K||cart.save.type==SaveType::Eeprom64K)&&cart.cfi.bytes==MaxRom){iprintf(tr("\x1b[2J32 МБ + EEPROM: пока запрет.\n","\x1b[2J32 MiB + EEPROM: blocked.\n"));waitKey();return;}
+    if(blockedNorWindow())return;
     iprintf(tr("\x1b[2JПроверка NOR...\nНе отключать питание.\n","\x1b[2JTesting NOR...\nDo not power off.\n"));
     uint64_t t0=tickGetCount();bool ok=testNor(bus,cart,full,progress);cart.romTest.elapsedMs=(tickGetCount()-t0)*1000/TICK_FREQ;cart.operation=cart.romTest.reason;
     if(!ok)iprintf(tr("\nNOR: тест не пройден\n","\nNOR test failed\n"));
@@ -363,6 +369,7 @@ static bool pickRom(){
     for(;;)if(getKey()&(KEY_A|KEY_B))return hasRom;
 }
 static void flash(){
+    if(hasRom&&blockedNorWindow())return;
     if(!hasRom||!canProgram(cart,selected)){playAlert(Alert::Error);iprintf(tr("\x1b[2JЗапись не разрешена.\nНужны активный NOR-тест,\nсовместимый ROM и SAVE.\nНеизвестные платы запрещены.\n","\x1b[2JProgramming blocked.\nActive NOR test required.\nROM and SAVE must match.\nUnknown boards blocked.\n"));waitKey();return;}
     if(!confirm(tr("ЭКСПЕРИМЕНТАЛЬНАЯ ЗАПИСЬ\nСтарые данные уничтожатся.\nТолько тестовый картридж.\nНе отключать питание.","EXPERIMENTAL PROGRAMMING\nOld data will be erased.\nTest cartridges only.\nDo not power off.")))return;
     bool buffered=false;
@@ -800,7 +807,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.6.3","B2S v0.6.3 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.6.4","B2S v0.6.4 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);
