@@ -40,6 +40,8 @@ struct FirstAction {
     void* context=nullptr;
     bool (*allowed)(void*,const Bus&,const Cart&,const sb::Attempt&)=nullptr;
     bool (*first)(void*,Bus&)=nullptr;
+    // Optional final source-file recheck before the non-yielding command.
+    bool (*recheck)(void*)=nullptr;
 };
 enum class Dispatch { Unavailable, Stale, OldImage, Backup, Denied, CommandFailed, Started };
 enum class State { Unconfirmed, Ambiguous, Mapping, Unsupported, Stale,
@@ -215,6 +217,11 @@ public:
             return finish(Dispatch::Denied);
         if(!current(attempt_) || stop_->requested || stop_->stopped)
             return finish(Dispatch::Stale);
+        if(action_.recheck) {
+            if(!action_.recheck(action_.context)) return finish(Dispatch::Denied);
+            if(!active() || !mapping() || !sameHeader() || stop_->requested || stop_->stopped)
+                return finish(Dispatch::Stale);
+        }
         revoked_=true;
         return action_.first(action_.context,bus_)?Dispatch::Started:Dispatch::CommandFailed;
     }
