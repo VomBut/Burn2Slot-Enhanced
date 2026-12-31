@@ -31,6 +31,17 @@ struct Observation {
 // bus and Cart scan to the current operation. No production DS monitor or
 // physical board entries are claimed by this module.
 using Live = bool(*)(void*, const Bus&, const Cart&, const Observation&);
+// Single-threaded integration boundary. Bind one action BEFORE capture.
+// The caller owns the context and must freeze its target/route for the
+// operation. allowed must check all independent policy and target evidence
+// without I/O or UI. first must dispatch immediately, without yielding.
+// No production command is registered by default.
+struct FirstAction {
+    void* context=nullptr;
+    bool (*allowed)(void*,const Bus&,const Cart&,const sb::Attempt&)=nullptr;
+    bool (*first)(void*,Bus&)=nullptr;
+};
+enum class Dispatch { Unavailable, Stale, OldImage, Backup, Denied, CommandFailed, Started };
 enum class State { Unconfirmed, Ambiguous, Mapping, Unsupported, Stale,
                    OldImage, Mismatch, Backup, Captured };
 struct Result {
@@ -55,6 +66,9 @@ class SramSource final : public sb::ReadOnlySource {
     bool started_=false, revoked_=false, bound_=false;
     sb::Attempt attempt_{};
     Revision board_{};
+    const FirstAction action_;
+    sb::Receipt receipt_{};
+    bool pending_=false;
     bool active() {
         if (revoked_ || !live_ || (stop_ && (stop_->requested || stop_->stopped)) ||
             !live_(ctx_,bus_,cart_,seen_)) revoked_=true;
@@ -103,8 +117,8 @@ class SramSource final : public sb::ReadOnlySource {
     }
 public:
     SramSource(Bus& bus,const Cart& cart,const Observation& seen,Live live,void* ctx,
-               WriteStop* stop=nullptr)
-        :bus_(bus),cart_(cart),seen_(seen),live_(live),ctx_(ctx),stop_(stop){}
+               WriteStop* stop=nullptr,FirstAction action={})
+        :bus_(bus),cart_(cart),seen_(seen),live_(live),ctx_(ctx),stop_(stop),action_(action){}
     SramSource(const SramSource&)=delete;
     SramSource& operator=(const SramSource&)=delete;
     bool current(const sb::Attempt& a) override {
@@ -173,8 +187,36 @@ public:
         if (r.backup.status!=sb::Status::Verified || !r.backup.receipt.valid()) {
             revoked_=true;r.state=State::Backup;return r;
         }
+        receipt_=r.backup.receipt;
+        pending_=true;
         r.attempt=attempt_;r.state=State::Captured;
         return r;
+    }
+
+    // The receipt stays reusable for inspection, never for dispatch. Claim
+    // before the first poll/file callback. Every exit spends the attempt.
+    Dispatch dispatch(FILE* oldFile,sb::FileOps& files,Progress cb=nullptr) {
+        if(!pending_) return Dispatch::Unavailable;
+        pending_=false;
+        auto finish=[this](Dispatch status){revoked_=true;return status;};
+        if(!action_.allowed || !action_.first || !stop_)
+            return finish(Dispatch::Denied);
+        if(!current(attempt_)) return finish(Dispatch::Stale);
+        const old_rom::Lease lease{seen_.session,seen_.generation,seen_.operation,
+            board_.physicalBytes,cart_.romLimit,board_.linearRom,seen_.readArray};
+        // Do not replace the original header baseline on recheck.
+        old_rom::BusReader reader(bus_,lease,checkRom,this);
+        const auto rom=old_rom::verify(reader,lease,oldFile,cb,stop_);
+        if(rom.status!=old_rom::Status::Matched || rom.image.bytes!=attempt_.old.romBytes ||
+           rom.image.crc!=attempt_.old.romCrc) return finish(Dispatch::OldImage);
+        if(sb::verifyPrerequisite(files,*this,attempt_,&receipt_)!=sb::Status::Verified)
+            return finish(Dispatch::Backup);
+        if(!action_.allowed(action_.context,bus_,cart_,attempt_))
+            return finish(Dispatch::Denied);
+        if(!current(attempt_) || stop_->requested || stop_->stopped)
+            return finish(Dispatch::Stale);
+        revoked_=true;
+        return action_.first(action_.context,bus_)?Dispatch::Started:Dispatch::CommandFailed;
     }
 };
 } // namespace b2se::old_save
