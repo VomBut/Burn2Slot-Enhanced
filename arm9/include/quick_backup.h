@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "old_save_source.h"
+#include <utility>
 
 namespace b2se::old_save {
 // One owner per insertion session. The live monitor must bind selection,
@@ -42,7 +43,8 @@ class QuickBackup final : private Bus {
     RomInfo actual_{};
     SramSource source_;
     bool used_=false, entering_=false, opened_=false, failed_=false;
-    bool save_=false, clearedPhase_=false;
+    bool save_=false, clearedPhase_=false, programStarted_=false;
+    const Cart* active_=nullptr;
     sb::Receipt receipt_{};
     sb::Identity original_{};
     old_rom::Tail tail_=old_rom::Tail::Erased;
@@ -89,6 +91,29 @@ class QuickBackup final : private Bus {
         return receipt_.storedIntact(files_) && current(this,lease) && source_.retainsMapping() &&
                !stop_.requested && !stop_.stopped;
     }
+    // testNor has already destroyed the old image. Only its complete
+    // marker pattern can be expected here, including sector zero.
+    bool beginProgram(const Cart& tested) {
+        if(stopWrite(&stop_) || !tested.romTest.attempted || tested.romTest.badBytes ||
+           tested.romTest.badBits || tested.romLimit!=scan_.romLimit ||
+           !canProgram(tested,actual_)) return false;
+        const old_rom::Lease lease{seen_.session,seen_.generation,seen_.operation,
+            scan_.cfi.bytes,scan_.romLimit,source_.retainsMapping(),seen_.readArray};
+        if(!old_rom::valid(lease) || !current(this,lease)) return false;
+        old_rom::TailCheck markers(0,scan_.cfi.regions[0].bytes);
+        for(uint32_t pos=0;pos<lease.mappedBytes;pos+=2) {
+            if(pos%4096==0 && (stopWrite(&stop_) || !current(this,lease))) return false;
+            if(!markers.accept(pos,bus_.readRom(pos/2))) return false;
+        }
+        const auto expected=tested.norDisjointMarkers ? old_rom::Tail::Disjoint :
+                            tested.norMarkerBaseWord ? old_rom::Tail::High : old_rom::Tail::Low;
+        if(markers.layout()!=expected || !receipt_.storedIntact(files_)) return false;
+        // Word programming may already have read its first sector.
+        const long pos=ftell(target_);
+        if(pos<0 || ferror(target_) || !recheck(this) || fseek(target_,pos,SEEK_SET)) return false;
+        return current(this,lease) && source_.retainsMapping() && !failed_ &&
+               !stop_.requested && !stop_.stopped;
+    }
     uint32_t address_=0;
     uint16_t value_=0;
     Dispatch result_=Dispatch::Unavailable;
@@ -119,11 +144,15 @@ class QuickBackup final : private Bus {
         if(failed_) return;
         if(entering_){failed_=true;return;}
         if(opened_) {
-            if(save!=save_) {
+            // NOR test and programming use the same bus. The private
+            // test result changes only between complete command sequences.
+            const bool start=!save && !programStarted_ && active_ && active_->romTest.passed;
+            if(start || save!=save_) {
                 entering_=true;
-                const bool ok=transition(save);
+                const bool ok=start ? beginProgram(*active_) : transition(save);
                 entering_=false;
                 if(!ok || failed_){failed_=true;stop_.requested=true;return;}
+                if(start) programStarted_=true;
                 save_=save;clearedPhase_=save;
             }
             if(save) bus_.writeSave(address,uint8_t(value));
@@ -163,9 +192,13 @@ public:
         receipt_=backup.backup.receipt;
         original_=backup.attempt.old;
         tail_=backup.rom.tail;
-        work=scan_;
-        const bool ok=quickProgramSramFromFile(*this,work,target_,actual_,cb,nullptr,nullptr,&stop_);
-        return ok && opened_ && !failed_ && matches(actual_);
+        Cart state=scan_;
+        state.romTest={};
+        active_=&state;
+        const bool ok=quickProgramSramFromFile(*this,state,target_,actual_,cb,nullptr,nullptr,&stop_);
+        active_=nullptr;
+        work=std::move(state);
+        return ok && programStarted_ && opened_ && !failed_ && matches(actual_);
     }
 };
 } // namespace b2se::old_save

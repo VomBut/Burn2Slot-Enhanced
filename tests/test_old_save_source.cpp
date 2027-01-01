@@ -425,6 +425,35 @@ int main(){
                   std::equal(originalSave.begin(),originalSave.end(),saved.begin()+188),"old SAVE preserved");
         }
     }
+    // The NOR test and the first probe/erase use the same bus domain.
+    // Inject after the final source analysis, at the last UI callback.
+    unsigned denied=0;
+    for(bool probe:{false,true})for(unsigned mode:{0u,1u})
+    for(auto fault:{Fault::Generation,Fault::Backup,Fault::Cancel,Fault::Geometry,
+                    Fault::Target,Fault::OldTail,Fault::Stable}){
+        Device dev;auto scan=inspect(dev,true,nullptr,false);
+        scan.bufferAllowed=probe;
+        check(canBuffer(scan)==probe,"synthetic buffer capability");
+        dev.limit=SaveWindow;
+        Image target(dev,mode),prior(dev,1-mode);
+        auto selected=analyzeRom(target.file);
+        ++s.operation;
+        Monitor mon{&dev,&scan,s};WriteStop stop;Cart work;
+        Boundary event{fault,dev,mon,stop,target.file,scan,path(),probe?"BUFFER PROBE":"WRITE"};
+        edge=&event;
+        QuickBackup q(dev,scan,s,Monitor::live,&mon,stop,fs,prior.file,target.file,selected);
+        bool ok=q.run(session,{profile},path(),work,change);
+        check(event.fired && event.rom && q.dispatchResult()==Dispatch::Started,"after NOR before programming");
+        if(fault==Fault::Stable){
+            check(ok && work.programmed && work.romTest.passed,"stable after NOR");
+            check(dev.romWrites>event.rom && (mode?dev.saveWrites==0:dev.saveWrites>event.save),"complete correct route");
+        }else{
+            check(!ok && !work.programmed && !work.romTest.passed,"revoke program after NOR");
+            check(dev.romWrites==event.rom && dev.saveWrites==event.save,"no probe, erase, reset or SAVE after veto");
+            ++denied;
+        }
+    }
+    check(denied==24,"all NOR-to-program vetoes");
     // Generate marker sets with the production algorithms, not with the
     // reader's own formula. Only the synthetic game sectors are replaced.
     {
