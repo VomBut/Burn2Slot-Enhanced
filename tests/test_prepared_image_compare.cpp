@@ -29,7 +29,7 @@ static Bytes bytes(size_t n) {
 }
 struct Memory:m::Source {
     const Bytes& data;
-    uint64_t pos=0,limit,fragment,calls=0,maxRequest=0,fault=Never;
+    uint64_t pos=0,limit,fragment,calls=0,maxRequest=0,fault=Never,eofReads=0;
     bool overreport=false;
     explicit Memory(const Bytes& d,size_t frag=1024):data(d),limit(d.size()),fragment(frag){}
     std::ptrdiff_t read(uint8_t* out,size_t n) override {
@@ -40,6 +40,7 @@ struct Memory:m::Source {
         if(pos<fault)take=std::min(take,fault-pos);
         check(pos+take<=data.size(),"fixture bounds");
         if(take)std::memcpy(out,data.data()+pos,size_t(take));
+        if(!take && pos==limit)++eofReads;
         pos+=take;return std::ptrdiff_t(take);
     }
 };
@@ -164,6 +165,11 @@ struct CancelAt:m::Stop {
     explicit CancelAt(uint64_t n):limit(n){}
     bool cancelled()override{return calls++>=limit;}
 };
+struct CancelAfterEofs:m::Stop {
+    const Memory& a;const Memory& b;
+    CancelAfterEofs(const Memory& src,const Memory& dst):a(src),b(dst){}
+    bool cancelled()override{return a.eofReads>0&&b.eofReads>0;}
+};
 static void cancellation() {
     Fixture f(2051,{{1023,3},{2050,1}});
     Memory a(f.a,37),b(f.b,113);CancelAt count(Never);
@@ -174,6 +180,11 @@ static void cancellation() {
         run(src,dst,f.p,Status::Cancelled,Never,true,&stop);
         if(!n)check(!src.calls&&!dst.calls,"cancel before reading");
     }
+    // Independent external event, not a callback count derived from the
+    // comparator itself. Both explicit EOF probes have already returned zero.
+    Memory src(f.a,37),dst(f.b,113);CancelAfterEofs late(src,dst);
+    run(src,dst,f.p,Status::Cancelled,f.a.size(),true,&late);
+    check(src.eofReads==1&&dst.eofReads==1,"late cancellation after both EOF probes");
 }
 static void large() {
     // Full 32 MiB synthetic oracle; caller-owned fixture memory is NOT core
