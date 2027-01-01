@@ -120,8 +120,20 @@ static void passiveSave(Bus& b,Cart& c){
 bool loadProfiles(FILE* fp,ExternalProfiles& result){
     result.clear(); if(!fp)return false;
     ExternalProfiles parsed; char line[160]; unsigned lines=0;
-    while(fgets(line,sizeof(line),fp)){
-        if(++lines>128||(!strchr(line,'\n')&&!feof(fp)))return false;
+    for(;;){
+        // Read actual bytes before introducing our own C-string terminator.
+        // Keep the previous bound: at most 158 non-LF bytes per line.
+        size_t len=0; int ch;
+        while((ch=fgetc(fp))!=EOF&&ch!='\n'){
+            if(ch==0||len>=sizeof(line)-2)return false;
+            line[len++]=static_cast<char>(ch);
+        }
+        if(ch==EOF){
+            if(ferror(fp))return false;
+            if(!len)break;
+        }
+        if(++lines>128)return false;
+        line[len]='\0';
         char* tok[8]={}; unsigned n=0;
         for(char* t=strtok(line," \t\r\n");t;t=strtok(nullptr," \t\r\n")){
             if(*t=='#')break;
@@ -299,7 +311,7 @@ static void appendFormat(std::string& s,const char* fmt,...){
 }
 std::string formatReport(const Cart& c,const RomInfo* r,const char* copyInitial){
     std::string result;
-    appendFormat(result,"Burn2Slot Enhanced v0.6.4 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
+    appendFormat(result,"Burn2Slot Enhanced v0.6.5 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
       c.commanded,c.restored,c.headerOk,(unsigned long)c.mirrorHint,c.cfi.valid,(unsigned long)c.cfi.bytes,c.cfi.commandSet,c.cfi.encoding,c.cfi.stride,(unsigned long)c.cfi.bufferBytes);
     for(unsigned i=0;i<c.cfi.count;++i)appendFormat(result,"CFI_region_%u=%lu x %lu\n",i,(unsigned long)c.cfi.regions[i].count,(unsigned long)c.cfi.regions[i].bytes);
     appendFormat(result,"ID_match=%d\nJEDEC_raw=%04X:%04X:%04X:%04X\nprofile_matches=%u\nprofiles=%s\nprofile_min=%lu\nprofile_max=%lu\nROM_limit=%lu\ncapacity_uncertain=%d\nspecial=%d\nSAVE_hint=%s\nSAVE_type=%s\nSAVE_bytes=%lu\nSAVE_tested=%d\nSAVE_source=%s\nSAVE_raw_id=%04X\n",
