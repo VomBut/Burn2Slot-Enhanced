@@ -1,3 +1,11 @@
+# Burn2Slot Enhanced · M06-05a · v0.6.6 candidate / 606
+
+#242 / #88 on 42957a3f4ede54222bc91813fd2308e683d521a2. Manual Auto and FLASH SAVE tests are blocked before ID commands. The DS lacks a verified backup and independent protocol evidence. Explicit SRAM/FRAM and EEPROM tests remain destructive. Quick and automatic backup wiring unchanged. The low-level #241 reproducer still exposes the risk when invoked directly.
+
+Use [606 instructions](docs/DS_TEST_606_RU.txt), matching PC tools and [receipts](docs/DS_RECEIPTS_606.txt). Keep 605 reports with 605 tools. Verify CI and hashes in [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Hardware BLOCKED. Next #88 review manual SRAM and EEPROM before any expansion of access.
+
+## Historical baseline 605
+
 # Burn2Slot Enhanced · M06-05a · v0.6.5 candidate / 605
 
 #235 integrates Maxim’s #207 and #208 on 50b64d021d2d14d1934e540fbe94cb35e0103666. Stress generator requires a new path, including with Python -O. Reject embedded NUL in B2SCART.TXT before parsing. Both regressions run in tests/run.sh. Use only matching [605 instructions](docs/DS_TEST_605_RU.txt), PC tools and [receipts](docs/DS_RECEIPTS_605.txt). Keep prior artifacts separate. Verify current CI and exact hashes in [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27) before distribution.

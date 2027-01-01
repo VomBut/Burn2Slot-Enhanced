@@ -15,7 +15,7 @@
 #include <unistd.h>
 using namespace b2se;
 using std::string;
-static const string dir="virtual:/", S="S6050002.TXT", B="B6050001.TXT", R="R6050001.TXT";
+static const string dir="virtual:/", S="S6060002.TXT", B="B6060001.TXT", R="R6060001.TXT";
 static std::map<string,string> files;
 static string active, suite, review;
 static bool writing;
@@ -102,13 +102,13 @@ int main(int argc,char** argv){
     assert(active.empty()&&files.at(S)==suite);
     std::cout<<"S accepted "<<suite.size()<<"\n";
     // A cold start with a complete S. Reserve slot zero as in the fixture.
-    files["B6050000.TXT"]="previous";
+    files["B6060000.TXT"]="previous";
     SessionTrace prior{};
     prior.priorValid=true;prior.priorName=S;prior.priorBody=suite;
     Receipt out;
     assert(writeNumbered(dir,review,out,storeTxt,&prior));
     assert(active.empty()&&!listing&&scans==1&&out.name==B&&out.bytes==review.size());
-    assert(files.at("B6050000.TXT")=="previous"&&files.at(S)==suite);
+    assert(files.at("B6060000.TXT")=="previous"&&files.at(S)==suite);
     assert(files.at(B)==review&&files.at(R)==review);
     std::cout<<"B accepted "<<out.bytes<<"\n";
 }

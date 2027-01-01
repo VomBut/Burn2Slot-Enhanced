@@ -143,7 +143,7 @@ static const char* sdCacheLabel(){
     return sdCacheBypass?tr("SD: без кэша DVM","SD: DVM cache off"):tr("SD: обычный кэш DVM","SD: default DVM cache");
 }
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.6.5\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.6.5\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.6.6\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.6.6\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -309,11 +309,17 @@ static void activeNor(bool full){
     result();
 }
 static void activeSave(unsigned mode){
-    bool flash=mode==1;
-    if(!confirm(mode==2?tr("Авто: только SRAM/FRAM или\nобычная FLASH SAVE.\nНе EEPROM / спецплата.\nСтарые SAVE уничтожатся.","Auto: SRAM/FRAM or regular\nFLASH SAVE only.\nNo EEPROM or special boards.\nOld saves will be erased."):flash?tr("Только известная FLASH SAVE.\nСтарые сохранения уничтожатся.\nНе SRAM и не EEPROM.","Known FLASH SAVE only.\nOld saves will be erased.\nNo SRAM or EEPROM."):tr("Только SRAM / FRAM SAVE.\nСтарые сохранения уничтожатся.\nНе FLASH и не EEPROM.","SRAM / FRAM SAVE only.\nOld saves will be erased.\nNo FLASH or EEPROM.")))return;
+    // FLASH ID writes through to linear SRAM. No DS path currently binds
+    // independent protocol evidence and a verified backup to this insertion.
+    if(mode!=0){
+        iprintf("%s",tr("\x1b[2JSAVE: тип не подтверждён\nНет проверенной копии SAVE.\nТест заблокирован.\n",
+                        "\x1b[2JSAVE: type unverified\nNo verified SAVE backup.\nTest blocked.\n"));
+        waitKey();return;
+    }
+    if(!confirm(tr("Только SRAM / FRAM SAVE.\nСтарые сохранения уничтожатся.","SRAM / FRAM SAVE only.\nOld saves will be erased.")))return;
     iprintf(tr("\x1b[2JПроверка SAVE...\nНе отключать питание.\n","\x1b[2JTesting SAVE...\nDo not power off.\n"));
     uint64_t t0=tickGetCount();
-    cart.saveTrace={};cart.save=mode==2?testSaveAuto(bus,cart.saveTest,progress):flash?testFlashSave(bus,cart.saveTest,progress):testSram(bus,cart.saveTest,progress);
+    cart.saveTrace={};cart.save=testSram(bus,cart.saveTest,progress);
     cart.saveTest.elapsedMs=(tickGetCount()-t0)*1000/TICK_FREQ;
     cart.operation=cart.saveTest.reason;result();
 }
@@ -807,7 +813,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.6.5","B2S v0.6.5 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.6.6","B2S v0.6.6 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);
@@ -897,8 +903,8 @@ static void runMenuAndClose(const std::string& volume){
             }else if((!fault||allowedDuringFault(action))&&(clockOk||allowedDuringFault(action)||action==Action::Readback||action==Action::Analyze||action==Action::Diagnostics||action==Action::SdTest||action==Action::Suite)){
                 // flash and runSession reset their own evidence after confirmation/selection.
                 if(action==Action::Identify||
-                   action==Action::NorAddresses||action==Action::NorFull||action==Action::SaveAuto||
-                   action==Action::SaveSram||action==Action::SaveFlash||action==Action::SaveEeprom){cart.readback={};cart.timing={};cart.session={};}
+                   action==Action::NorAddresses||action==Action::NorFull||
+                   action==Action::SaveSram||action==Action::SaveEeprom){cart.readback={};cart.timing={};cart.session={};}
                 switch(action){
                 case Action::SdTest:sdTest();break;
                 case Action::Results:resultView();break;
