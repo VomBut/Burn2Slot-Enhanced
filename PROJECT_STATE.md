@@ -1,3 +1,11 @@
+# Burn2Slot Enhanced · M06-05a · v0.6.5 candidate / 605
+
+#235 integrates Maxim’s #207 and #208 on 50b64d021d2d14d1934e540fbe94cb35e0103666. Stress generator requires a new path, including with Python -O. Reject embedded NUL in B2SCART.TXT before parsing. Both regressions run in tests/run.sh. Use only matching [605 instructions](docs/DS_TEST_605_RU.txt), PC tools and [receipts](docs/DS_RECEIPTS_605.txt). Keep prior artifacts separate. Verify current CI and exact hashes in [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27) before distribution.
+
+#88 remains active. Check NOR test → programming before manual integration and #97. Automatic backup is not wired into the DS build. #193, #196 and #233 remain open report risks. DS / microSD / independent readback / cold boot / SAVE persistence BLOCKED. No physical writes authorized.
+
+## Historical baseline 604
+
 # Burn2Slot Enhanced · M06-05a · v0.6.4 candidate / 604
 
 2027-01-01 · #199 audit / collaboration only. Read [audit](docs/AUDIT_604_QUEUE_RU.md), [roadmap r11](WORK_PLAN.md), [live #27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Source baseline before this documentation change is master 3648f76ea84feeea58215f756a8c3f5f87c1749f. Firmware and SaveTest unchanged. READY target 20, refill below 15; count unclaimed independent issues only, separate REVIEW. Current integration #88, next gate between NOR test and programming, then manual entry points and #97. #207/#208 proposed fixes in review; do not assume merged. DS, DLDI, actual board identity, readback, cold boot and SAVE persistence remain BLOCKED; no destructive action authorized.

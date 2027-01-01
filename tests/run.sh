@@ -3,6 +3,10 @@ set -eu
 cd "$(dirname "$0")/.."
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
+python3 -B tests/test_make_stress_rom.py
+python3 -O -B tests/test_make_stress_rom.py
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp tests/test_profiles_nul.cpp -o "$build/profiles_nul"
+"$build/profiles_nul"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp arm9/source/report.cpp tests/test_core.cpp -o "$build/test_core"
 "$build/test_core"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include tests/test_text.cpp -o "$build/test_text"
