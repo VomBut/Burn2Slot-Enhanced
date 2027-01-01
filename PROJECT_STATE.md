@@ -1,5 +1,8 @@
-# Burn2Slot Enhanced · M06-05a · #160 · v0.6.4 candidate / 604
+# Burn2Slot Enhanced · M06-05a · v0.6.4 candidate / 604
 
+2027-01-01 · #199 audit / collaboration only. Read [audit](docs/AUDIT_604_QUEUE_RU.md), [roadmap r11](WORK_PLAN.md), [live #27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Source baseline before this documentation change is master 3648f76ea84feeea58215f756a8c3f5f87c1749f. Firmware and SaveTest unchanged. READY target 20, refill below 15; count unclaimed independent issues only, separate REVIEW. Current integration #88, next gate between NOR test and programming, then manual entry points and #97. #207/#208 proposed fixes in review; do not assume merged. DS, DLDI, actual board identity, readback, cold boot and SAVE persistence remain BLOCKED; no destructive action authorized.
+
+## Previous narrow fix #160
 P0 from Maxim (#88, #65). Previous manual canProgram accepted 32 MiB with Unknown SAVE and exact None. Check physical CFI even with reduced window before manual programming and both NOR test strategies. Require matching successful parallel SAVE evidence. Quick None stays blocked at physical 32 MiB. Do not infer board absence from a game's None. This does not establish insertion freshness or protect old data on its own. #98 / #141 are source-only pending #88. Follow #27 for CI, version hashes and active stage. DS, DLDI durability, readback, cold boot and SAVE persistence remain BLOCKED. No physical writes authorized.
 
 ## Previous checkpoint
