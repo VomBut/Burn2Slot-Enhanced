@@ -2,9 +2,13 @@
 
 #242 / #88 on 42957a3f4ede54222bc91813fd2308e683d521a2. Manual Auto and FLASH SAVE tests are blocked before ID commands. The DS lacks a verified backup and independent protocol evidence. Explicit SRAM/FRAM and EEPROM tests remain destructive. Quick and automatic backup wiring unchanged. The low-level #241 reproducer still exposes the risk when invoked directly.
 
-Use [606 instructions](docs/DS_TEST_606_RU.txt), matching PC tools and [receipts](docs/DS_RECEIPTS_606.txt). Keep 605 reports with 605 tools. Verify CI and hashes in [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Hardware BLOCKED. Next #88 review manual SRAM and EEPROM before any expansion of access.
+Use [606 instructions](docs/DS_TEST_606_RU.txt), matching PC tools and [receipts](docs/DS_RECEIPTS_606.txt). Keep 605 reports with 605 tools. Verify CI and hashes in [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Hardware BLOCKED. Manual diagnostics remain subject to #88.
 
 Integration base 19166e2e includes #244 and #268/#270. Validate the merged candidate with the current ARM emulator checks, including the read-only FAT browser. These checks do not verify physical media. #261 (stale manual admission) and #271 (held A in file analysis) remain open. Do not use saved NOR evidence after a cartridge change.
+
+## Plan r12 · #272 · no firmware change
+
+QuickWrite on a selected ROM: A requests a verified backup of the old ROM and SAVE, L+A explicitly permits data loss. Both require fresh identification and the full hardware and file checks. No silent fallback. Current 606 does not implement backup on A. First address #271 and #261, integrate direct L+A in #88, then verified backup on A and both routes in #97. See WORK_PLAN.md and tests/test_write_intent_spec.py. No physical testing authorized.
 
 ## Historical baseline 605
 
