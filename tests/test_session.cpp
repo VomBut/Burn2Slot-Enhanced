@@ -1666,7 +1666,7 @@ int main(int argc,char** argv){
     assert(cart.session.priorValid&&cart.session.priorMatched&&cart.session.sdVerified==10&&cart.readback.passed);
     auto reviewed=readFile(base+"/"+lastReport);
     assert(reviewed.find("PREVIOUS_report="+suiteName)!=std::string::npos);
-    assert(reviewed.find("PREVIOUS_READBACK_checked_bytes=8388609")!=std::string::npos);
+    assert(reviewed.find("PREVIOUS_READBACK_checked_bytes="+std::to_string(8*MiB)+"\n")!=std::string::npos);
     assert(lastReport.substr(0,4)=="B609");
     // Contradictions are rejected even when the body CRC was recomputed.
     for(auto key:{"SESSION_SD_error","SESSION_SD_attempted","SESSION_SD_stage","READBACK_attempted","READBACK_first_bad","READBACK_checked_bytes","READBACK_cart_crc","SESSION_SD_created","SESSION_WRITE","READBACK_bad_bytes","ROM_crc","SESSION_checks","SESSION_SD_last","SAVE_test_passes"}){
