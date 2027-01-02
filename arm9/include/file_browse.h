@@ -27,11 +27,14 @@
 #include <stdint.h>
 
 namespace b2se {
+// Only the QuickWrite picker produces this one-selection decision.
+// Backup is not an executable choice until verified export exists.
+enum class QuickChoice : uint8_t { None, Direct };
 constexpr bool confirmedFile(bool shoulderHeld,bool newPress,bool navigating){
     return shoulderHeld&&newPress&&!navigating;
 }
 }
-std::string browseForFile (const std::vector<std::string>& extensionList, uint32_t capacity=0, bool tentative=true, bool autoWrite=false);
+std::string browseForFile (const std::vector<std::string>& extensionList, uint32_t capacity=0, bool tentative=true, bool autoWrite=false, b2se::QuickChoice* quick=nullptr);
 
 
 

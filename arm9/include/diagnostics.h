@@ -148,6 +148,7 @@ struct SaveInitTrace {
     bool failed()const{return attempted&&!passed&&!cancelled;}
 };
 struct SessionTrace {
+    bool quickDirect=false; // report only, never authorizes an operation
     const char* mode="none";
     const char* initialReport="NOT_RUN"; // first TXT attempt in this session
     bool readOnly=false,sdAttempted=false,sdPassed=false;

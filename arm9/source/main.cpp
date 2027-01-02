@@ -143,7 +143,7 @@ static const char* sdCacheLabel(){
     return sdCacheBypass?tr("SD: без кэша DVM","SD: DVM cache off"):tr("SD: обычный кэш DVM","SD: default DVM cache");
 }
 static void topStatus(){
-    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.6.8\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.6.8\nExperimental build\n\n"));
+    printTop(tr("\x1b[2JBurn2Slot Enhanced v0.6.9\nЭкспериментальная сборка\n\n","\x1b[2JBurn2Slot Enhanced v0.6.9\nExperimental build\n\n"));
     printTop(tr("JEDEC %04X:%04X\nCFI: %lu КБ\nROM: %lu КБ%s\n","JEDEC %04X:%04X\nCFI: %lu KiB\nROM: %lu KiB%s\n"),cart.maker,cart.device,(unsigned long)(cart.cfi.bytes/KiB),(unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?" ?":"");
     printTop(tr("SAVE: %s\nРазмер: %lu КБ\n","SAVE: %s\nSize: %lu KiB\n"),saveName(cart.save.type),(unsigned long)(cart.save.bytes/KiB));
     printTop(tr("ROM тест: %s\nSAVE тест: %s\n","ROM test: %s\nSAVE test: %s\n"),cart.romTest.passed?"OK":cart.romTest.attempted?"FAIL":"?",cart.saveTest.passed?"OK":cart.saveTest.attempted?"FAIL":"?");
@@ -706,12 +706,15 @@ static void runSession(SessionMode mode){
     const bool write=writesCart(mode);
     if(fault||(write&&(!clockOk||sdCacheBypass)))return;
     if(!base.empty()&&chdir(base.c_str())!=0){iprintf("%s","\x1b[2JSD: chdir error");waitKey();return;}
-    auto chosen=browseForFile({".gba"},cart.romLimit,cart.capacityUncertain,write);
-    if(chosen.empty())return;
+    QuickChoice intent=QuickChoice::None;
+    const bool quick=mode==SessionMode::QuickWrite;
+    auto chosen=browseForFile({".gba"},cart.romLimit,cart.capacityUncertain,write,quick?&intent:nullptr);
+    if(chosen.empty()||(quick&&intent!=QuickChoice::Direct))return;
     filename=chosen;selected={};hasRom=false;
     if(write)cart=Cart{};
     else {cart.timing={};cart.readback={};cart.programmed=false;cart.writeTrace={};}
     cart.session={};cart.session.mode=sessionName(mode);cart.session.readOnly=!write;cart.timing.active=true;
+    cart.session.quickDirect=quick&&intent==QuickChoice::Direct;
     runMode=mode;quickDash.prepare(mode);sdCreateProgress=sdVerifyProgress=0;sdGateRunning=false;
     autoStart=bus.clockMs();quickDrawAll();
     if(write)beginWrite();
@@ -821,7 +824,7 @@ static void menu(bool advanced,unsigned cursor){
     using namespace b2sui;
     topStatus();
     iprintf(tr("\x1b[2J%s\nROM %luK%s | SAVE %luK","\x1b[2J%s\nROM %luK%s | SAVE %luK"),
-        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.6.8","B2S v0.6.8 main menu"),
+        advanced?tr("Диагностика картриджа","Cartridge diagnostics"):tr("Главное меню B2S v0.6.9","B2S v0.6.9 main menu"),
         (unsigned long)(cart.romLimit/KiB),cart.capacityUncertain?"?":"",(unsigned long)(cart.save.bytes/KiB));
     for(unsigned i=0;i<menuCount(advanced);++i){
         const auto& item=menuItem(advanced,i);

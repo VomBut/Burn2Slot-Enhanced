@@ -311,7 +311,7 @@ static void appendFormat(std::string& s,const char* fmt,...){
 }
 std::string formatReport(const Cart& c,const RomInfo* r,const char* copyInitial){
     std::string result;
-    appendFormat(result,"Burn2Slot Enhanced v0.6.8 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
+    appendFormat(result,"Burn2Slot Enhanced v0.6.9 EXPERIMENTAL\nHardware validation: pending\ncommand_probe=%d\nrestored=%d\nheader_ok=%d\nmirror_hint_bytes=%lu\nCFI_valid=%d\nCFI_bytes=%lu\nCFI_command_set=%04X\nCFI_encoding=%u\nCFI_stride=%u\nCFI_buffer=%lu\n",
       c.commanded,c.restored,c.headerOk,(unsigned long)c.mirrorHint,c.cfi.valid,(unsigned long)c.cfi.bytes,c.cfi.commandSet,c.cfi.encoding,c.cfi.stride,(unsigned long)c.cfi.bufferBytes);
     for(unsigned i=0;i<c.cfi.count;++i)appendFormat(result,"CFI_region_%u=%lu x %lu\n",i,(unsigned long)c.cfi.regions[i].count,(unsigned long)c.cfi.regions[i].bytes);
     appendFormat(result,"ID_match=%d\nJEDEC_raw=%04X:%04X:%04X:%04X\nprofile_matches=%u\nprofiles=%s\nprofile_min=%lu\nprofile_max=%lu\nROM_limit=%lu\ncapacity_uncertain=%d\nspecial=%d\nSAVE_hint=%s\nSAVE_type=%s\nSAVE_bytes=%lu\nSAVE_tested=%d\nSAVE_source=%s\nSAVE_raw_id=%04X\n",
@@ -334,6 +334,8 @@ std::string formatReport(const Cart& c,const RomInfo* r,const char* copyInitial)
         (unsigned long)session.sdMs,session.sdFile.c_str(),session.sdStage,session.sdError);
     appendFormat(result,"SESSION_SOURCE_CLOSE=%s\nSESSION_SOURCE_CLOSE_errno=%d\n",
         session.sourceCloseAttempted?(session.sourceCloseError?"FAIL":"PASS"):"SKIP",session.sourceCloseError);
+    if(!strcmp(session.mode,"quick_write")&&session.quickDirect)
+        appendFormat(result,"QUICK_choice=DISCARD\nQUICK_backup=SKIP_BY_USER\n");
     if(!strcmp(session.mode,"manual_write"))
         appendFormat(result,"MANUAL_ROM_result=%s\nMANUAL_result=%s\nMANUAL_stop=%d\n",
             session.manualRomResult,session.manualResult,session.manualStop);
