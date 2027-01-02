@@ -131,6 +131,7 @@ static void checkDirectoryFault(const fs::path& dir,bool destructive,unsigned di
                                 int error,unsigned exitKind){
     fs::current_path(dir);
     frames.clear();
+    frames.push_back({});
     if(direction==0)frames.push_back(tap(KEY_DOWN)); // index 1 = child
     frames.push_back(tap(direction==2?KEY_B:KEY_A)); // child / parent A / parent B
     // The old picker resets the cursor on failure and would select old.gba.
@@ -215,6 +216,18 @@ int main(){
     const auto a=(dir/"A.GBA").string(), b=(dir/"b.gba").string();
     for(bool lang:{false,true}){
         ru=lang;
+        // Raw frames: the menu press (even if seen as down), held A and
+        // its repeats must not open ".." or select a file after moving.
+        for(bool write:{false,true}){
+            const unsigned chord=KEY_A|(write?unsigned(KEY_L):0u);
+            check(dir,write,{tap(chord),{0,0,chord},{0,chord,chord},
+                {KEY_DOWN,KEY_DOWN,KEY_DOWN|chord},{0,chord,chord},{},tap(chord)},a);
+            check(dir,write,{{},tap(KEY_DOWN),{0,chord,chord},tap(KEY_START)},"");
+            check(dir,write,{{},tap(KEY_DOWN),{KEY_A,chord,chord|KEY_DOWN},
+                {},tap(chord)},a);
+            check(root,write,{{},tap(KEY_DOWN),tap(KEY_DOWN),tap(KEY_A),
+                {0,KEY_A,KEY_A},{},tap(KEY_DOWN),tap(chord)},a);
+        }
         // Parent first, case-insensitive GBA filtering, ordering and wrap.
         check(dir,false,{tap(KEY_DOWN),tap(KEY_A)},a);
         assert(output.find("A.GBA")!=std::string::npos);
