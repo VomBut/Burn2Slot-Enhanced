@@ -105,7 +105,7 @@ jobs:
           cat emulator.log
           mkdir frames
           cp emulator.log frames/
-          for f in frame-*.ppm; do convert "$f" "frames/${f%.ppm}.png"; done
+          cp frame-*.ppm frames/
           sha256sum frame-*.ppm
           sha256sum -c - <<'HASHES'
           4dc16c0defc91b8574ac608310917032731339aa2b40994ec0b47c54f76ca08e  frame-0060.ppm
