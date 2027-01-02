@@ -30,6 +30,7 @@ int main(void){
             put32(8,n);put32(12,~n);
             show(load(&v)&&v==n?"Write + readback: PASS":"WRITE FAILED");
         }
-        if(k&KEY_B)show("Readback");
+        // A+B is one write request; keep its result visible until a new key press.
+        else if(k&KEY_B)show("Readback");
     }
 }
