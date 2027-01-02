@@ -374,8 +374,11 @@ int main(int argc,char** argv){
         assert(referenceReads==usedReads+bus.spanReads&&referenceWrites==usedCommands);
         assert(bus.spans>0&&bus.spanReads>bus.spans);
         if(!strcmp(item.name,"buffer ok")){
-            assert(referenceReads==885812&&bus.spanReads==10*Sector/2&&bus.spans==10);
-            printf("PERF-03: %llu reads unchanged, %llu scalar dispatches + %u spans\n",
+            // 128 sectors x 2 layouts x 17 sites x double reads before
+            // and after the ID/CFI check on this 16 MiB fixture.
+            constexpr uint64_t admissionReads=128*2*17*2*2+2006;
+            assert(referenceReads==885812+admissionReads&&bus.spanReads==10*Sector/2&&bus.spans==10);
+            printf("PERF-03: %llu reads including admission, %llu scalar dispatches + %u spans\n",
                    (unsigned long long)referenceReads,(unsigned long long)usedReads,bus.spans);
         }
         printf("%s | %s | %s | %s | erase=%u words=%u buffers=%u writes=%u scalar_reads=%llu checked=%u first=%08X\n",

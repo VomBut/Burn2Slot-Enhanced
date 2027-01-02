@@ -432,7 +432,46 @@ struct ReadGuard {
         return true;
     }
 };
-static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop,bool fresh){
+// Manual admission is based on a previous destructive NOR test. Re-read its
+// address patterns before sending even query commands to a possible replacement.
+// This detects changed evidence, not two indistinguishable physical boards.
+static bool manualMarkers(Bus& b,const Cart& c){
+    const uint32_t sector=c.cfi.regions[0].bytes,words=sector/2;
+    const uint32_t limit=std::min(c.cfi.bytes,c.profileMin);
+    const uint32_t sectors=limit/sector,physical=c.romLimit/sector;
+    if(!physical||limit%sector||sectors>1024||sectors%physical||
+       !c.romTest.attempted||c.romTest.passes!=(c.fullRomTest?8u:2u)||
+       (c.norMarkerBaseWord!=0&&c.norMarkerBaseWord!=words-1))return false;
+    for(uint32_t i=0;i<sectors;++i){
+        const uint32_t last=i%physical+sectors-physical;
+        for(unsigned pass=c.norDisjointMarkers?0:1;pass<2;++pass){
+            for(auto s:markerSites(words,last,pass)){
+                // Legacy pass two can use either end of the sector.
+                if(pass&&!c.norMarkerBaseWord)s.offset^=words-1;
+                const uint32_t w=i*words+s.offset;
+                const uint16_t want=c.fullRomTest?fullPattern(w%(c.romLimit/2),5):s.value;
+                if(b.readRom(w)!=want||b.readRom(w)!=want)return false;
+            }
+        }
+    }
+    return true;
+}
+static bool manualCurrent(Bus& b,const Cart& c){
+    if(!manualMarkers(b,c))return false;
+    // Reuse the existing ID/CFI decoder. No SAVE sampling or active SAVE test.
+    ExternalProfiles extra;
+    if(c.externalProfile)extra.push_back({"manual",c.profileMin,c.cfi.regions[0].bytes,
+        {c.maker,c.device,c.extended1,c.extended2}});
+    const Cart now=inspect(b,true,extra.empty()?nullptr:&extra,false);
+    return canTestNor(now)&&now.driver==c.driver&&now.probeGroup==c.probeGroup&&
+        now.externalProfile==c.externalProfile&&now.maker==c.maker&&now.device==c.device&&
+        now.extended1==c.extended1&&now.extended2==c.extended2&&
+        now.profileMin==c.profileMin&&now.profileMax==c.profileMax&&
+        now.cfi.bytes==c.cfi.bytes&&now.cfi.regions[0].bytes==c.cfi.regions[0].bytes&&
+        now.cfi.bufferBytes==c.cfi.bufferBytes&&(!c.bufferAllowed||now.bufferAllowed)&&
+        manualMarkers(b,c);
+}
+static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const char*& reason,bool buffered,QuickObserver observer,WriteTrace* adaptive,Metrics* metrics,WriteStop* stop,bool fresh,bool manual){
     if(adaptive)*adaptive=WriteTrace{};
     reason="preflight rejected";if(!fp||!canProgram(c,r)||(buffered&&!canBuffer(c)))return false;
     RomInfo re=analyzeRom(fp,cb,"CHECK ROM",stop);
@@ -446,11 +485,25 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
         if(!stopWrite(stop))return false;
         n.reset();reason="write cancelled";return true;
     };
+    // The buffer probe itself erases sector zero. Check after the last
+    // progress callback and, for word writes, after the first SD read.
+    bool pending=manual;
+    auto admitted=[&](){
+        if(!pending)return true;
+        if(!manualCurrent(b,c)){
+            if(stop)stop->norChanged=true;
+            reason="NOR changed; restart diagnostics";
+            return false;
+        }
+        pending=false;
+        return true;
+    };
     if(adaptive){
         buffered=false;
         if(canBuffer(c)){
             if(cb)cb("BUFFER PROBE",0,1);
             if(cancelled())return false;
+            if(!admitted())return false;
             auto probe=probeBuffer(b,n,sector,c.cfi.bufferBytes,*adaptive,fresh,stop);
             if(probe==ProbeResult::Stop){reason=adaptive->probe;return false;}
             if(cancelled())return false;
@@ -474,6 +527,7 @@ static bool programRomImpl(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progre
         // At most 3 attempts. A timeout is not a verified ready state: abort, never retry blindly.
         for(unsigned attempt=0;attempt<3&&!verified;++attempt){
             if(cancelled())return false;
+            if(!admitted())return false;
             if(!n.erase(pos,sector)){reason="erase failed; stop";return false;}
             bool restartWord=false;
             if(buffered){
@@ -538,7 +592,7 @@ bool programRom(Bus& b,const Cart& c,FILE* fp,const RomInfo& r,Progress cb,const
     // A plain word request with no adaptive trace keeps the word-only path.
     WriteTrace localTrace;
     if(buffered&&!adaptive)adaptive=&localTrace;
-    return programRomImpl(b,c,fp,r,cb,reason,buffered,observer,adaptive,metrics,stop,false);
+    return programRomImpl(b,c,fp,r,cb,reason,buffered,observer,adaptive,metrics,stop,false,true);
 }
 // Single-operation workflow for manually confirmed plain NOR + SRAM/FRAM hardware.
 // No SAVE protocol guessing or patching; buffer support is probed only after preflight.
@@ -601,7 +655,7 @@ static bool quickProgramChecked(Bus& b,Cart& c,FILE* fp,const RomInfo& r,Progres
     stage(QuickStage::Write,QuickState::Running);
     const char* why=nullptr;
     const bool fresh=exact&&c.romLimit==16*MiB&&c.norDisjointMarkers&&c.norSecondPassNoErase==128;
-    if(!programRomImpl(b,c,fp,r,cb,why,false,observer,&c.writeTrace,&c.timing,stop,fresh)){c.operation=why;c.romTest.passed=false;return false;}
+    if(!programRomImpl(b,c,fp,r,cb,why,false,observer,&c.writeTrace,&c.timing,stop,fresh,false)){c.operation=why;c.romTest.passed=false;return false;}
     stage(QuickStage::Verify,QuickState::Passed);
     if(romOnly){
         stage(QuickStage::Init,QuickState::Skipped);

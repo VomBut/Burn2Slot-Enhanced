@@ -81,6 +81,7 @@ struct MemoryTest {
 struct WriteStop {
     bool requested=false, stopped=false;
     void (*poll)()=nullptr;
+    bool norChanged=false; // manual admission failed, distinct from B cancellation
     bool checkpoint(){
         if(!requested&&poll)poll();
         if(requested)stopped=true;
