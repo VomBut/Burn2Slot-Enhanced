@@ -9,6 +9,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.
 "$build/profiles_nul"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp arm9/source/report.cpp tests/test_core.cpp -o "$build/test_core"
 "$build/test_core"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include arm9/source/diagnostics.cpp arm9/source/flasher.cpp arm9/source/save_test.cpp arm9/source/eeprom.cpp tests/test_manual_cart_change.cpp -o "$build/test_manual_cart_change"
+"$build/test_manual_cart_change"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include tests/test_text.cpp -o "$build/test_text"
 "$build/test_text"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iarm9/include tests/test_menu.cpp -o "$build/test_menu"

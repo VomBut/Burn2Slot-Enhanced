@@ -171,12 +171,36 @@ int main(){
     FILE* stress=romFile(large);progressCalls=progressLast=progressTotal=0;
     auto lr=analyzeRom(stress,checkReadProgress);CHECK(lr.ok&&lr.save.type==SaveType::Sram&&progressCalls==513&&progressLast==8*MiB);fclose(stress);
     CHECK(formatReport(cart,&r).find("REPORT_END")!=std::string::npos);
+    const FakeBus admittedWord=b;
     unsigned erasedBefore=b.erasures;
     const char* reason=nullptr;
     CHECK(programRom(b,cart,f,r,nullptr,reason));CHECK(!strcmp(reason,"verified (word)")&&b.erasures==erasedBefore+1&&b.programs>0);
     for(unsigned i=0;i<data.size();++i)CHECK(uint8_t(b.readRom(i/2)>>(i%2*8))==data[i]);
     fclose(f);
     cc.save=testSram(conflict,cc.saveTest);CHECK(canBuffer(cc)&&canProgram(cc,r));
+    const FakeBus admittedBuffer=conflict;
+    // Keep the exact NOR markers while changing only JEDEC or only CFI.
+    // Also reject a lone damaged marker away from sector zero.
+    for(bool fast:{false,true})for(int fault=0;fault<3;++fault){
+        FakeBus changed=admittedBuffer;
+        if(fault==0)changed.device^=1;
+        if(fault==1)changed.cfi[0x27]=23;
+        if(fault==2)changed.rom[7*128*KiB/2]^=1;
+        const auto old=changed.rom;
+        FILE* src=romFile(data);
+        WriteStop stop{};
+        CHECK(!programRom(changed,cc,src,r,nullptr,reason,fast,nullptr,nullptr,nullptr,&stop));
+        CHECK(stop.norChanged&&!stop.stopped);
+        fclose(src);
+        CHECK(!strcmp(reason,"NOR changed; restart diagnostics"));
+        CHECK(changed.rom==old&&changed.save==admittedBuffer.save&&
+              changed.erasures==admittedBuffer.erasures&&changed.programs==admittedBuffer.programs&&
+              changed.bufferCount==admittedBuffer.bufferCount&&changed.saveWrites==admittedBuffer.saveWrites&&
+              !changed.stage&&changed.mode==FakeBus::Read);
+    }
+    // Full-pattern verification on a mirrored device must still be usable.
+    mc.save=testSram(mirrored,mc.saveTest);
+    f=romFile(data);CHECK(programRom(mirrored,mc,f,r,nullptr,reason));fclose(f);
     f=romFile(data);CHECK(programRom(conflict,cc,f,r,nullptr,reason,true)&&conflict.bufferCount>0&&!strcmp(reason,"verified (buffered)"));fclose(f);
     // Request B inside both programming loops, after a whole command.
     for(bool fast:{false,true}){
@@ -185,7 +209,8 @@ int main(){
         auto interrupt=[](const char* phase,uint32_t done,uint32_t){
             if(!strcmp(phase,"WRITE")&&done>=16384)stopped.requested=true;
         };
-        FakeBus target;
+        FakeBus target=admittedBuffer;
+        target.erasures=target.programs=target.saveWrites=0;
         auto bytes=data;std::fill(bytes.begin()+256,bytes.begin()+16380,0x31);
         std::fill(bytes.begin()+16400,bytes.end(),0x32);
         FILE* src=romFile(bytes);auto input=analyzeRom(src);
@@ -214,6 +239,7 @@ int main(){
     // Auto chooses eligible buffers only after three complete pattern checks;
     // it retries words only with verified array-mode evidence.
     auto autoWrite=[&](FakeBus::BufferFault fault,unsigned at,bool expected,const char* mode){
+        conflict=admittedBuffer; // independent operation, restore the tested markers
         WriteTrace trace;conflict.bufferFault=fault;conflict.bufferFaultAt=conflict.bufferCount+at;
         unsigned erases=conflict.erasures;
         FILE* af=romFile(data);
@@ -236,7 +262,7 @@ int main(){
     autoWrite(FakeBus::PartialBuffer,4,false,"buffered");
     conflict.bufferFault=FakeBus::NoFault;
     // Write timeout aborts without re-erasing or continuing.
-    FakeBus bad;bad.failProgram=true;f=romFile(data);CHECK(!programRom(bad,cart,f,r,nullptr,reason)&&bad.erasures==1&&bad.programs==1);fclose(f);
+    FakeBus bad=admittedWord;bad.erasures=bad.programs=0;bad.failProgram=true;f=romFile(data);CHECK(!programRom(bad,cart,f,r,nullptr,reason)&&bad.erasures==1&&bad.programs==1);fclose(f);
     FakeBus quick;Cart qc=inspect(quick,true);f=romFile(data);
     observed={};
     CHECK(quickProgramSram(quick,qc,f,r,nullptr,observeQuick)&&qc.programmed&&qc.romTest.passed&&qc.saveTest.passed&&qc.saveTest.passes==2);

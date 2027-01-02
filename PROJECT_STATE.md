@@ -1,4 +1,10 @@
-# Burn2Slot Enhanced · M06-05a · v0.6.7 candidate / 607
+# Burn2Slot Enhanced · M06-05a · v0.6.8 candidate / 608
+
+#261 / #274 on 85cbac4f. Revalidate manual NOR evidence after the last callback before the first erase, including BUFFER PROBE. Match diagnostic patterns, JEDEC and CFI. No unique board identity, continuous monitoring, SAVE revalidation or permission to hot-swap. Quick unchanged. Next #88. No A backup mode yet. Manual Auto and FLASH SAVE blocked. Hardware BLOCKED.
+
+Use [608 instructions](docs/DS_TEST_608_RU.txt), [receipts](docs/DS_RECEIPTS_608.txt) and matching tools. Keep 607 reports with 607 tools. See [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27).
+
+## Historical 607
 
 #271 on f10083dd. A must be released after entering the picker. Only a new press selects a file or folder. Direction repeat and fresh L+A for Auto remain in place. Plan r12 backup modes are not enabled. Manual SAVE Auto and FLASH remain blocked. #261 / #274 next. Hardware BLOCKED. No destructive test authorized.
 
