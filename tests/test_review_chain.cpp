@@ -8,6 +8,47 @@
 using namespace b2se;
 namespace fs=std::filesystem;
 
+// Optional standalone fault injection; the shared runner needs no changes.
+#ifdef B2S_REVIEW_DIRECTORY_FAULTS
+#include <dirent.h>
+namespace {
+enum class DirFault {None,Open,ReadFirst,ReadMiddle,ReadEof,Close,ReadAndClose};
+DirFault dirFault=DirFault::None;
+unsigned scans=0, reads=0, closed=0;
+DIR* faultDir=nullptr;
+}
+extern "C" {
+DIR* __real_opendir(const char*);
+dirent* __real_readdir(DIR*);
+int __real_closedir(DIR*);
+DIR* __wrap_opendir(const char* path){
+    if(dirFault==DirFault::None||++scans!=2)return __real_opendir(path);
+    if(dirFault==DirFault::Open){errno=EACCES;return nullptr;}
+    reads=0;faultDir=__real_opendir(path);return faultDir;
+}
+dirent* __wrap_readdir(DIR* d){
+    if(d!=faultDir)return __real_readdir(d);
+    if((dirFault==DirFault::ReadFirst&&reads==0)||
+       ((dirFault==DirFault::ReadMiddle||dirFault==DirFault::ReadAndClose)&&reads==3)){
+        errno=EIO;return nullptr;
+    }
+    ++reads;
+    auto e=__real_readdir(d);
+    if(!e&&dirFault==DirFault::ReadEof)errno=EIO;
+    return e;
+}
+int __wrap_closedir(DIR* d){
+    const bool injected=d==faultDir;
+    int result=__real_closedir(d);
+    if(!injected)return result;
+    faultDir=nullptr;++closed;
+    if(dirFault==DirFault::Close||dirFault==DirFault::ReadAndClose){errno=ENOSPC;return -1;}
+    return result;
+}
+}
+#endif
+
+
 static std::string change(std::string s,const std::string& key,const std::string& value){
     s.resize(s.rfind("BODY_CRC32="));
     const auto token="\n"+key+"=";
@@ -136,6 +177,74 @@ int main(int argc,char** argv){
         ++qa15cases;if(!ok)++qa15bad;
         printf("QA-15 DS %s: %s\n",label,ok?"OK":"BUG");
     };
+    {
+        auto writeTemp=[&](const std::string& name,const std::string& data){
+            std::ofstream f(dir+name,std::ios::binary);f<<data;f.close();assert(f);
+        };
+        auto readTemp=[&](const std::string& name){
+            std::ifstream f(dir+name,std::ios::binary);assert(f);
+            return std::string(std::istreambuf_iterator<char>(f),{});
+        };
+        // #196: only the exact T batch linked from S is relevant to Y.
+        unsigned linkedCases=0,linkedBad=0;
+        auto linked=[&](const std::string& label,bool ok){
+            ++linkedCases;if(!ok)++linkedBad;
+            printf("#196 %s: %s\n",label.c_str(),ok?"OK":"BUG");
+        };
+        good();
+        const std::string linkedPrefix=t.sdFile.substr(0,4),linkedSuite=t.priorName,linkedLast=t.sdFile;
+        auto canonical=[&](unsigned k){
+            char name[16];snprintf(name,sizeof name,"%s%04u.TXT",linkedPrefix.c_str(),k);return std::string(name);
+        };
+        auto tempName=[&](unsigned k,bool lower){
+            auto name=canonical(k);name.replace(9,3,"TMP");
+            if(lower)for(char& ch:name)if(ch>='A'&&ch<='Z')ch=char(ch-'A'+'a');
+            return name;
+        };
+        auto rejectTemp=[&](unsigned k){
+            bool ok=reviewSuite(dir,t);
+            return !ok&&!t.sdPassed&&t.priorValid&&!t.priorMatched&&!t.sdVerified&&
+                   t.priorName==linkedSuite&&t.priorCrc==2&&t.priorBody==body&&
+                   t.sdFile==canonical(k)&&!strcmp(t.sdStage,"previous test temporary")&&t.sdError==EEXIST;
+        };
+        for(unsigned k=10;k<=19;++k)for(bool lower:{false,true}){
+            const auto name=tempName(k,lower);
+            const std::string bytes=lower?"":"unfinished";
+            auto before=readTemp(canonical(k));
+            good();t.priorMatched=true;writeTemp(name,bytes);
+            linked(name,rejectTemp(k)&&readTemp(name)==bytes&&readTemp(canonical(k))==before);
+            assert(fs::remove(dir+name));good();
+        }
+        // A later reservation must not mask a lower, but linked, temporary file.
+        auto later=tempName(23,false),mid=tempName(14,true),lastTemp=tempName(17,false);
+        writeTemp(later,"later");writeTemp(mid,"linked");
+        linked("linked and later",rejectTemp(14));
+        writeTemp(lastTemp,"linked too");
+        linked("multiple linked",rejectTemp(17));
+        assert(fs::remove(dir+mid));assert(fs::remove(dir+lastTemp));
+        const auto earlier=tempName(3,false),other=std::string("T6030014.TMP"),malformed=tempName(14,false)+".bak";
+        writeTemp(earlier,"earlier");writeTemp(other,"other version");
+        writeTemp(malformed,"not exact");
+        linked("unrelated reservations",reviewSuite(dir,t)&&t.sdPassed&&t.sdVerified==10&&t.sdFile==linkedLast);
+        for(const auto& n:{later,earlier,other,malformed})assert(fs::remove(dir+n));
+#ifdef B2S_REVIEW_DIRECTORY_FAULTS
+        for(auto fault:{DirFault::Open,DirFault::ReadFirst,DirFault::ReadMiddle,DirFault::ReadEof,
+                        DirFault::Close,DirFault::ReadAndClose}){
+            good();t.priorMatched=true;scans=reads=closed=0;faultDir=nullptr;dirFault=fault;
+            const bool ok=reviewSuite(dir,t);
+            dirFault=DirFault::None;
+            const int expected=fault==DirFault::Open?EACCES:fault==DirFault::Close?ENOSPC:EIO;
+            linked("directory fault "+std::to_string(static_cast<int>(fault)),
+                   !ok&&!t.sdPassed&&t.priorValid&&!t.priorMatched&&!t.sdVerified&&t.sdFile.empty()&&
+                   !strcmp(t.sdStage,"previous test directory")&&t.sdError==expected&&scans==2&&
+                   closed==(fault==DirFault::Open?0u:1u)&&!faultDir);
+            good();
+        }
+#endif
+        printf("#196 linked T: %u cases; %u unexpected results\n",linkedCases,linkedBad);
+        fflush(stdout);
+        assert(!linkedBad);
+    }
     auto tmpWrite=[&](const std::string& name,const std::string& data){
         std::ofstream f(dir+name,std::ios::binary);f<<data;f.close();assert(f);
     };
