@@ -19,8 +19,10 @@ c514c89581056191046860cba32d5a2ec61d694c7d054f08041cf0720a3c55f9  libretro.h
 SUMS
   unzip -p core.zip '*/cores/melondsds_libretro.so' > melondsds_libretro.so
   g++ -std=c++17 -I. -Wall -Wextra -Werror "$ci/menu.cpp" ./melondsds_libretro.so -o menu
+  python3 -B "$ci/card.py" create "$work"
   timeout -k 5 60 ./menu "$build"/*.nds > "$out/emulator.log" 2>&1
 )
 python3 -B "$ci/check.py" "$build" "$GITHUB_SHA" "$work" "$out"
 python3 -B "$ci/test_check.py" "$build" "$GITHUB_SHA" "$work"
-echo 'Emulated UI only. DLDI, physical SD, Slot-2 writing and SAVE persistence unverified.'
+python3 -B "$ci/card.py" verify "$work"
+echo 'Emulated menu and FAT reads only. Hardware DLDI, physical SD, Slot-2 writing and SAVE persistence unverified.'
