@@ -2,6 +2,13 @@
 
 Открытая разработка утилиты Nintendo DS для записи GBA-картриджей через Slot-2. Enhanced распространяется под GPL-3.0-or-later, исходные авторы и сторонние лицензии указаны в [LICENSE](LICENSE) и [описании источников](docs/SOURCES.md).
 
+## Авторы проекта / Authors
+
+- [VomBut](https://github.com/VomBut) — автор Burn2Slot Enhanced.
+- [Максим (maksolxovojj-hue)](https://github.com/maksolxovojj-hue) — соавтор и разработчик Burn2Slot Enhanced.
+
+Авторство оригинального Burn2Slot и сторонних компонентов сохранено: [источники и лицензии](docs/SOURCES.md).
+
 ## Дорога к 1.0
 
 **[Полная дорожная карта → WORK_PLAN.md](WORK_PLAN.md)** · **[Трекер этапов #27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27)**
