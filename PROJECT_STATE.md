@@ -4,6 +4,8 @@
 
 Use [606 instructions](docs/DS_TEST_606_RU.txt), matching PC tools and [receipts](docs/DS_RECEIPTS_606.txt). Keep 605 reports with 605 tools. Verify CI and hashes in [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Hardware BLOCKED. Next #88 review manual SRAM and EEPROM before any expansion of access.
 
+Integration base 19166e2e includes #244 and #268/#270. Validate the merged candidate with the current ARM emulator checks, including the read-only FAT browser. These checks do not verify physical media. #261 (stale manual admission) and #271 (held A in file analysis) remain open. Do not use saved NOR evidence after a cartridge change.
+
 ## Historical baseline 605
 
 # Burn2Slot Enhanced · M06-05a · v0.6.5 candidate / 605
