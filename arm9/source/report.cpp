@@ -94,7 +94,7 @@ static int fileIndex(const char* name,const char* prefix,bool temporary=false){
 // A visible TMP reserves a number but is never a valid receipt. Include
 // it when choosing the latest attempt or allocating the next number.
 static bool newest(const std::string& dir,const char* prefix,int& last,int* latestTemp=nullptr,
-                   const char* secondary=nullptr){
+                   const char* secondary=nullptr,int tempFirst=0,int tempLast=9999){
     int temp=-1;
     last=-1;DIR* listing=opendir(dir.c_str());if(!listing)return false;
     for(;;){
@@ -114,7 +114,7 @@ static bool newest(const std::string& dir,const char* prefix,int& last,int* late
         if(idx<0){
             idx=fileIndex(e->d_name,prefix,true);
             if(idx<0&&secondary)idx=fileIndex(e->d_name,secondary,true);
-            if(idx>temp)temp=idx;
+            if(idx>=tempFirst&&idx<=tempLast&&idx>temp)temp=idx;
         }
         if(idx>last)last=idx;
     }
@@ -447,6 +447,17 @@ bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb){
     // Commit metadata only after the whole report passes, before checking T files.
     trace.priorBytes=bytes;trace.priorCrc=romCrc;
     trace.priorBody.swap(body);trace.priorSummary=summary;trace.priorValid=true;
+    // Only reservations in the exact linked batch invalidate this SD stage.
+    // Scan case-insensitively, even if a newer unrelated TMP also exists.
+    // The completed directory scan is evidence; any I/O error is a refusal.
+    const auto prefix=lastName.substr(0,4);
+    int ignored,linkedTemp;
+    if(!newest(dir,prefix.c_str(),ignored,&linkedTemp,nullptr,index-9,index))
+        return fail("previous test directory",errno?errno:EIO);
+    if(linkedTemp>=0){
+        trace.sdFile=leaf(prefix.c_str(),linkedTemp);
+        return fail("previous test temporary",EEXIST);
+    }
     for(int k=index-9;k<=index;++k){
         trace.sdFile=leaf("T604",k);
         if(!verify((dir+trace.sdFile).c_str(),sample(k)))return fail("previous test file",errno);
