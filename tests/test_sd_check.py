@@ -13,7 +13,7 @@ def sealed(data):
 
 def run(folder):
     src={p.name:p.read_bytes() for p in folder.glob("*.TXT")}
-    b="B6080001.TXT";r="R6080001.TXT";s="S6080002.TXT";t="T6080015.TXT"
+    b="B6090001.TXT";r="R6090001.TXT";s="S6090002.TXT";t="T6090015.TXT"
     assert not audit(folder)["errors"] and len(src)==13
     with TemporaryDirectory() as tmp:
         z=Path(tmp)/"test.zip"
@@ -41,13 +41,13 @@ def run(folder):
         print("PASS SD-11 provenance: cached/bypass, cross-mode, invalid or contradictory")
         receipt=(s.lower(),len(src[s]),crc(src[s]).lower())
         assert not audit(folder,b,*receipt)["errors"]
-        other="S6080009.TXT"
+        other="S6090009.TXT"
         mixed={other:src[s]}
         assert b in check(mixed)["errors"]
         good=check(mixed,b,*receipt)
         assert not good["errors"] and good["suite"]==s and good["highest_suite"]==other
         assert crc(src[s]) in render(good)
-        absent="S6080008.TXT"
+        absent="S6090008.TXT"
         for data in (None,b"",src[s][:-1]):
             lost=check({absent:data},b,absent)
             assert {absent,b,r}<=lost["errors"].keys()
@@ -89,8 +89,8 @@ def run(folder):
         assert not check({},b)["y_checks"]
         print("PASS SD-06 B/R receipt, conflicts, missing, damaged, invalid and legacy input")
         partial=(folder/"partial.dat").read_bytes()
-        extra="B6080003.TXT"
-        result=check({extra:partial,"R6080003.TXT":partial})
+        extra="B6090003.TXT"
+        result=check({extra:partial,"R6090003.TXT":partial})
         assert result["reports"][extra]["nor_prep"]["total_ms"]==20
         assert render(result).count("подготовка NOR (отменена)")==1
         for bad in (b"21",b"-1",b"no"):
@@ -100,7 +100,7 @@ def run(folder):
         for mode in ("manual","quick"):
             for outcome in ("done","cancel","error","error_cancel"):
                 raw=(folder/(mode+"_"+outcome+".dat")).read_bytes()
-                k="B6080098.TXT"; copy="R6080098.TXT"
+                k="B6090098.TXT"; copy="R6090098.TXT"
                 result=check({k:raw,copy:raw},b)
                 if outcome=="done":
                     assert k not in result["errors"] and copy not in result["errors"],result["errors"]
@@ -112,7 +112,7 @@ def run(folder):
         # successful verification with B, interrupted init, and error+B.
         for i in range(30):
             raw=(folder/f"ee_{i}.dat").read_bytes()
-            k="B6080097.TXT";copy="R6080097.TXT"
+            k="B6090097.TXT";copy="R6090097.TXT"
             result=check({k:raw,copy:raw},b)
             fields=dict(line.split("=",1) for line in raw.decode().splitlines() if "=" in line)
             status,stop=fields["SAVE_INIT_result"],fields["SAVE_INIT_stop"]
@@ -133,7 +133,7 @@ def run(folder):
         print("PASS QA-08 analyzer: 30 real EEPROM outcomes + 4 malformed counters")
         # QA-09: real manual pre-init outcomes outside the selected A/Y
         # pair and as standalone reports (no S/Y expected).
-        k,copy="B6080096.TXT","R6080096.TXT"
+        k,copy="B6090096.TXT","R6090096.TXT"
         outcomes=("PASS","FAIL","FAIL","FAIL","CANCELLED","FAIL","FAIL","CANCELLED")*2
         for i,expected_result in enumerate(outcomes+("PASS",)):
             raw=(folder/(f"manual_pre_{i}.dat" if i<16 else "manual_no_save.dat")).read_bytes()
@@ -146,7 +146,7 @@ def run(folder):
             with ZipFile(solo,"w") as archive:
                 archive.writestr(k,raw);archive.writestr(copy,raw)
             alone=audit(solo)
-            assert not alone["suite"] and not alone["y_checks"] and "S608" not in alone["errors"]
+            assert not alone["suite"] and not alone["y_checks"] and "S609" not in alone["errors"]
             assert (not alone["errors"])==(expected_result=="PASS")
             assert "CRC тела TXT совпала" in render(alone)
             explicit=audit(solo,k,y_bytes=len(raw),y_crc=crc(raw))
@@ -161,13 +161,13 @@ def run(folder):
                           (prefix+value+b"\n" if value is not None else b""))
             assert "противоречивый результат ручной записи" in check({k:broken,copy:broken},b)["errors"][k]
         with ZipFile(solo,"w") as archive:archive.writestr(copy,healthy)
-        assert k in audit(solo)["errors"] and not ("S608" in audit(solo)["errors"])
+        assert k in audit(solo)["errors"] and not ("S609" in audit(solo)["errors"])
         with ZipFile(solo,"w") as archive:archive.writestr(k,healthy[:-1]);archive.writestr(copy,healthy)
         assert k in audit(solo)["errors"] and copy not in audit(solo)["errors"]
         print("PASS QA-09 analyzer: 17 actual manual outcomes, standalone/mixed/Y receipts, 8 contradictory fields, missing/truncated pair")
         # QA-10: actual QuickWrite reports captured via the production UI.
         # No-SAVE cases have identical policy with or without a SAVE chip.
-        k,copy="B6080098.TXT","R6080098.TXT"
+        k,copy="B6090098.TXT","R6090098.TXT"
         solo=Path(tmp)/"quick.zip"
         def quick_only(raw,other=None,expected=None):
             with ZipFile(solo,"w") as archive:
@@ -181,7 +181,7 @@ def run(folder):
             alone=quick_only(raw,raw)
             mixed=check({k:raw,copy:raw},b)
             for result in (alone,mixed):
-                assert "S608" not in result["errors"]
+                assert "S609" not in result["errors"]
                 for key in (k,copy):
                     info=result["reports"][key]
                     assert info["txt_integrity"]=="PASS" and info["quick_result"]==("PASS" if healthy else "FAIL"),(name,result)
@@ -224,7 +224,7 @@ def run(folder):
         assert {k,copy}<=quick_only(healthy,manual)["errors"].keys()
         print("PASS QA-10 analyzer: 6 actual quick outcomes, 22 contradictory fields, standalone/mixed/Y, larger SRAM, missing/truncated/different/mixed-role pair")
         # QA-11: actual independent comparisons, separate from A/Y.
-        k,copy="B6080095.TXT","R6080095.TXT"
+        k,copy="B6090095.TXT","R6090095.TXT"
         solo=Path(tmp)/"compare.zip"
         def compare_only(raw,other=None,expected=None,*receipt):
             with ZipFile(solo,"w") as archive:
@@ -235,7 +235,7 @@ def run(folder):
         for kind,detail in cases:
             raw=(folder/f"compare_{kind}.dat").read_bytes()
             for result in (compare_only(raw,raw),check({k:raw,copy:raw},b)):
-                assert "S608" not in result["errors"]
+                assert "S609" not in result["errors"]
                 for key in (k,copy):
                     info=result["reports"][key]
                     assert info["txt_integrity"]=="PASS" and info["compare_result"]==("PASS" if detail is None else "FAIL")
@@ -249,7 +249,7 @@ def run(folder):
         healthy=(folder/"compare_ok.dat").read_bytes()
         mutations=(("ROM_program_verified","1"),("SESSION_SD_attempted","1"),("SESSION_SD_passed","1"),
                    ("SESSION_SD_created","10"),("SESSION_SD_rechecked","10"),("SESSION_SD_ms","1"),
-                   ("SESSION_SD_last","T6080009.TXT"),("SESSION_SD_stage","verified"),("SESSION_SD_error","5"),
+                   ("SESSION_SD_last","T6090009.TXT"),("SESSION_SD_stage","verified"),("SESSION_SD_error","5"),
                    ("SESSION_REPORT","PASS"),("READBACK_reason","ROM differs"),("EEPROM_INIT_written_bytes","8"),
                    ("PREVIOUS_valid","1"))
         def compare_mutate(raw,key,value):
@@ -288,7 +288,7 @@ def run(folder):
         msg=check({s:prefix,b:None,r:None})["errors"][s]
         assert "сверки Y" in msg and "этот же S" in msg and "обрыв" in msg
         assert "сверки Y" not in check({s:src[s][:-1]})["errors"][s]
-        earlier={"B6080000.TXT":src[b],"R6080000.TXT":src[r]}
+        earlier={"B6090000.TXT":src[b],"R6090000.TXT":src[r]}
         for data in [None,b"",src[b][:-1],src[b]+b"x",src[b].replace(b"PASS",b"FAIL",1)]:
             result=check({**earlier,b:data})
             assert result["pair"]==b and b in result["errors"] and r not in result["errors"]
@@ -297,12 +297,12 @@ def run(folder):
         assert b in check({**earlier,b:None,r:None},b)["errors"]
         assert s in check({s:b""})["errors"]
         assert t in check({t:None})["errors"]
-        assert t in check({t:src["T6080016.TXT"]})["errors"]
-        assert b in check({b:sealed(src[b].replace(b"PREVIOUS_report=S6080002",b"PREVIOUS_report=S6080000"))})["errors"]
+        assert t in check({t:src["T6090016.TXT"]})["errors"]
+        assert b in check({b:sealed(src[b].replace(b"PREVIOUS_report=S6090002",b"PREVIOUS_report=S6090000"))})["errors"]
         assert s in check({s:sealed(src[s].replace(b"READBACK_passed=1",b"READBACK_passed=0"))})["errors"]
         assert s in check({s:sealed(src[s].replace(b"SESSION_checks=PASS",b"SESSION_checks=PASS\nSESSION_checks=PASS"))})["errors"]
         assert b in check({r:sealed(src[r].replace(b"ui_russian=0",b"ui_russian=1"))})["errors"]
-        assert "B6080002.TMP" in check({"B6080002.TMP":b""})["errors"]
+        assert "B6090002.TMP" in check({"B6090002.TMP":b""})["errors"]
         for extra in [{b.lower():src[b]},{"other/"+b:src[b]}]:
             try: check(extra)
             except ValueError: pass
@@ -321,7 +321,7 @@ def repeat_reports(folder):
         initial="FAIL" if d.name.endswith("_fail") else "PASS"
         operation="FAIL" if d.name.endswith("_bad") else "PASS"
         outcome=audit(d)
-        assert outcome["suite"]=="" and outcome["pair"]==latest and "S608" not in outcome["errors"],(d,outcome)
+        assert outcome["suite"]=="" and outcome["pair"]==latest and "S609" not in outcome["errors"],(d,outcome)
         for pair in {first,latest}:
             for k in (pair,"R"+pair[1:]):
                 info=outcome["reports"][k]
@@ -452,9 +452,9 @@ def temporary_attempts(folder, verify=True):
     b=next(k for k in src if k.startswith("B"));r="R"+b[1:]
     s=next(k for k in src if k.startswith("S"))
     tmp=lambda k:k[:-3]+"TMP"
-    nb="B6080007.TXT";nr="R"+nb[1:];ns="S6080007.TXT";nt="T6080035.TXT"
-    t="T6080015.TXT"
-    old_s="S6080000.TXT"
+    nb="B6090007.TXT";nr="R"+nb[1:];ns="S6090007.TXT";nt="T6090035.TXT"
+    t="T6090015.TXT"
+    old_s="S6090000.TXT"
     cases=[]
     def add(label,mods,*,base=src,pair=b,suite=s,required=(),clean=False,explicit=None,highest=b,highest_suite=s,
             attempt=None,suite_attempt=None):
@@ -470,7 +470,7 @@ def temporary_attempts(folder, verify=True):
     add("same S TXT and TMP",{tmp(s):src[s]},required=(s,tmp(s),b,r))
     add("same B TXT and TMP",{tmp(b):src[b]},required=(b,tmp(b)))
     add("same R TXT and TMP",{tmp(r):src[r]},required=(r,tmp(r)))
-    add("higher T TMP",{tmp(nt):src[t]},required=(tmp(nt),*["T608%04d.TXT"%i for i in range(30,40)]))
+    add("higher T TMP",{tmp(nt):src[t]},required=(tmp(nt),*["T609%04d.TXT"%i for i in range(30,40)]))
     add("same T TXT and TMP",{tmp(t):src[t]},required=(t,tmp(t)))
     add("explicit original A/Y, higher TMP",{tmp(nb):src[b],tmp(ns):src[s]},required=(nb,nr,ns,tmp(nb),tmp(ns)),
         explicit="both",attempt=nb,suite_attempt=ns)

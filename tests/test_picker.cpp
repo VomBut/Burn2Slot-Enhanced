@@ -231,6 +231,31 @@ int main(){
         // L carried from the menu must also be released before confirming.
         check(dir,true,{tap(KEY_L|KEY_A),{KEY_DOWN,KEY_DOWN,KEY_DOWN|KEY_L},
             {KEY_A,KEY_A,KEY_A|KEY_L},{},tap(KEY_L),{KEY_A,KEY_A,KEY_A|KEY_L}},a);
+        auto quick=[&](std::initializer_list<Frame> input,const std::string& expected){
+            fs::current_path(dir);
+            frames.assign(input); nextFrame=switches=0; current={}; output.clear();
+            auto intent=b2se::QuickChoice::Direct; // stale output must be cleared
+            const auto selected=browseForFile({".gba"},1024,false,true,&intent);
+            assert(selected==expected && nextFrame==frames.size());
+            assert(intent==(expected.empty()?b2se::QuickChoice::None:b2se::QuickChoice::Direct));
+            assert(output.find(ru?"L+A: запись без копии":"L+A: write without backup")!=std::string::npos);
+            assert(output.find(ru?"Игра и SAVE":"Game and SAVE")!=std::string::npos);
+            ++checks;
+        };
+        const auto direct=tap(KEY_L|KEY_A),exitPicker=tap(KEY_START);
+        quick({tap(KEY_DOWN),{},tap(KEY_A),{KEY_L,KEY_L,KEY_A|KEY_L},exitPicker},"");
+        assert(output.find(ru?"СТОП":"STOP")!=std::string::npos);
+        quick({tap(KEY_DOWN),{},direct},a);
+        quick({tap(KEY_UP),{},tap(KEY_L),{KEY_A,KEY_A,KEY_L|KEY_A}},b);
+        quick({tap(KEY_DOWN),direct,exitPicker},"");
+        quick({tap(KEY_DOWN|KEY_L),tap(KEY_L),direct,exitPicker},"");
+        quick({tap(KEY_DOWN),{},tap(KEY_L|KEY_A|KEY_R),exitPicker},"");
+        quick({tap(KEY_DOWN),{},tap(KEY_L|KEY_A|KEY_SELECT),direct,exitPicker},"");
+        quick({tap(KEY_DOWN),{},tap(KEY_R),direct,exitPicker},"");
+        quick({tap(KEY_DOWN),{},{0,KEY_A,KEY_L|KEY_A},exitPicker},"");
+        quick({tap(KEY_DOWN),{},tap(KEY_A),{},tap(KEY_DOWN),{},direct},b);
+        quick({tap(KEY_DOWN),{},tap(KEY_L|KEY_A|KEY_START)},"");
+        check(dir,true,{tap(KEY_DOWN),{},tap(KEY_A|KEY_L|KEY_R),tap(KEY_START)},"");
         // Parent first, case-insensitive GBA filtering, ordering and wrap.
         check(dir,false,{tap(KEY_DOWN),tap(KEY_A)},a);
         assert(output.find("A.GBA")!=std::string::npos);

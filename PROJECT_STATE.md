@@ -1,4 +1,10 @@
-# Burn2Slot Enhanced · M06-05a · v0.6.8 candidate / 608
+# Burn2Slot Enhanced · M06-05a · v0.6.9 candidate / 609
+
+#88 partial on 64f978a7. QuickWrite only accepts an explicit fresh L+A on the file after release. The picker warns before selection. A stays blocked until verified backup exists. A path alone cannot start QuickWrite. QUICK_choice and QUICK_backup record the decision separately from results. No new hardware authorization. Shared SAVE evidence and revalidation in #88 still pending. No physical writes authorized.
+
+Use [609 instructions](docs/DS_TEST_609_RU.txt), [receipts](docs/DS_RECEIPTS_609.txt) and matching tools. Keep 608 reports with 608 tools. See [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27). Hardware BLOCKED.
+
+## Historical 608
 
 #261 / #274 on 85cbac4f. Revalidate manual NOR evidence after the last callback before the first erase, including BUFFER PROBE. Match diagnostic patterns, JEDEC and CFI. No unique board identity, continuous monitoring, SAVE revalidation or permission to hot-swap. Quick unchanged. Next #88. No A backup mode yet. Manual Auto and FLASH SAVE blocked. Hardware BLOCKED.
 
