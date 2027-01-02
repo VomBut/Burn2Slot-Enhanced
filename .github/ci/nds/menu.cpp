@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Headless libretro frontend for B2S. No A button or cartridge writes.
+// Headless libretro frontend for B2S. Only read-only ROM analysis. No Slot-2 cartridge.
 #include "libretro.h"
 #include <cstdarg>
 #include <cstdio>
@@ -47,7 +47,7 @@ bool env(unsigned n, void *d) {
         vars[key] = "disabled";
       if (key == "melonds_render_mode")
         vars[key] = "software";
-      if (key == "melonds_homebrew_sdcard")
+      if (key == "melonds_homebrew_sdcard" || key == "melonds_homebrew_sync_sdcard_to_host")
         vars[key] = "enabled";
       if (key == "melonds_screen_layout1")
         vars[key] = "top-bottom";
@@ -109,6 +109,14 @@ int16_t input(unsigned port, unsigned dev, unsigned /*index*/, unsigned id) {
     return id == RETRO_DEVICE_ID_JOYPAD_Y;
   if (frame >= 320 && frame < 326)
     return id == RETRO_DEVICE_ID_JOYPAD_SELECT;
+  if (frame >= 380 && frame < 386)
+    return id == RETRO_DEVICE_ID_JOYPAD_UP;
+  if (frame == 440 || frame == 500 || frame == 620 || frame == 740)
+    return id == RETRO_DEVICE_ID_JOYPAD_A;
+  if (frame == 680)
+    return id == RETRO_DEVICE_ID_JOYPAD_DOWN;
+  if (frame == 560 || frame == 800)
+    return id == RETRO_DEVICE_ID_JOYPAD_B;
   return 0;
 }
 int main(int argc, char **argv) {
@@ -126,7 +134,7 @@ int main(int argc, char **argv) {
   retro_game_info info{argv[1], data.data(), data.size(), nullptr};
   if (!retro_load_game(&info))
     return 3;
-  for (frame = 1; frame <= 360; frame++)
+  for (frame = 1; frame <= 840; frame++)
     retro_run();
   retro_unload_game();
   retro_deinit();
