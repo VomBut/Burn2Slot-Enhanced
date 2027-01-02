@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api repos/VomBut/Burn2Slot-Enhanced/actions/artifacts/18444649539/zip > arm.zip
-          echo 'c413fc44e25d4cc4bfc0047e13b683cf74e683c969310163f1ee4d93977673d2  arm.zip' | sha256sum -c -
+          echo '20ae94f4b80871f2171f102d688e01f1c323c08c5cedb891952b60f28419fb76  arm.zip' | sha256sum -c -
           unzip arm.zip Burn2Slot_Enhanced_v0.6.5.nds
       - name: Capture both screens in DeSmuME
         run: |
