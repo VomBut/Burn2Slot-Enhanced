@@ -228,6 +228,9 @@ int main(){
             check(root,write,{{},tap(KEY_DOWN),tap(KEY_DOWN),tap(KEY_A),
                 {0,KEY_A,KEY_A},{},tap(KEY_DOWN),tap(chord)},a);
         }
+        // L carried from the menu must also be released before confirming.
+        check(dir,true,{tap(KEY_L|KEY_A),{KEY_DOWN,KEY_DOWN,KEY_DOWN|KEY_L},
+            {KEY_A,KEY_A,KEY_A|KEY_L},{},tap(KEY_L),{KEY_A,KEY_A,KEY_A|KEY_L}},a);
         // Parent first, case-insensitive GBA filtering, ordering and wrap.
         check(dir,false,{tap(KEY_DOWN),tap(KEY_A)},a);
         assert(output.find("A.GBA")!=std::string::npos);
