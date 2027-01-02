@@ -304,6 +304,59 @@ def parse(b):
         raise ValueError("нет SESSION_mode")
     return d
 
+def manual_nor_evidence(d):
+    """Check observable canProgram/canTestNor evidence, not hardware or authenticity."""
+    missing=[]
+    def require(condition, field):
+        if not condition:
+            missing.append(field)
+    def number(value):
+        if re.fullmatch(r"[0-9]{1,10}",value) and int(value)<=0xffffffff:
+            return int(value)
+        return None
+    def n(field):
+        return number(d.get(field,""))
+    def equal(fields):
+        for field,value in fields.items():
+            require(d.get(field)==value,field)
+    equal(dict(command_probe="1",restored="1",ID_match="1",CFI_valid="1",
+               CFI_command_set="0002",CFI_stride="1",profile_matches="1",
+               capacity_uncertain="0",ROM_RTC_hint="0",compatibility="ROM/SAVE fit",
+               ROM_test_attempted="1",ROM_test_passed="1",ROM_test_bad_bytes="0",
+               ROM_test_bad_bits="0"))
+    # probeGroup is not serialized: only driver/encoding agreement is observable.
+    driver=d.get("NOR_driver")
+    require(driver in ("AMD direct","AMD swap D0/D1"),"NOR_driver")
+    require((driver,d.get("CFI_encoding")) in
+            (("AMD direct","0"),("AMD swap D0/D1","1")),"CFI_encoding")
+    physical,limit,profile=n("CFI_bytes"),n("ROM_limit"),n("profile_min")
+    require(physical is not None and 0<physical<=32*1024*1024,"CFI_bytes")
+    require(profile is not None and profile>0,"profile_min")
+    require(limit is not None and limit>0 and physical is not None and
+            profile is not None and limit<=min(physical,profile),"ROM_limit")
+    region=re.fullmatch(r"([0-9]{1,10}) x ([0-9]{1,10})",d.get("CFI_region_0",""))
+    require({k for k in d if k.startswith("CFI_region_")}=={"CFI_region_0"},"CFI_regions")
+    count,sector=(number(region[1]),number(region[2])) if region else (None,None)
+    require(count is not None and count>0 and sector is not None and
+            4096<=sector<=512*1024 and not (sector&(sector-1)) and
+            count*sector==physical and limit is not None and limit%sector==0,"CFI_region_0")
+    require(limit is not None and n("ROM_test_bytes")==limit,"ROM_test_bytes")
+    size=n("ROM_file_bytes")
+    require(size is not None and limit is not None and 0<size<=limit,"ROM_file_bytes")
+    # norWindowSafe uses physical CFI bytes, not the (possibly reduced) ROM limit.
+    if physical==32*1024*1024:
+        kind,save=d.get("SAVE_type"),n("SAVE_bytes")
+        raw=d.get("SAVE_raw_id")
+        parallel=((kind=="SRAM/FRAM" and save is not None and 256<=save<=65536 and
+                   not (save&(save-1)) and raw=="0000") or
+                  (kind=="FLASH 64 KiB" and save==65536 and raw in ("BFD4","C21C","321B")) or
+                  (kind=="FLASH 128 KiB" and save==131072 and raw in ("C209","6213")))
+        require(parallel,"SAVE_type/bytes/raw_id")
+        equal(dict(SAVE_tested="1",SAVE_test_attempted="1",SAVE_test_passed="1",
+                   SAVE_test_bad_bytes="0",SAVE_test_bad_bits="0"))
+        require(save is not None and n("SAVE_test_bytes")==save,"SAVE_test_bytes")
+    return missing
+
 def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=None, y_bytes=None, y_crc=None, *, _snapshot=None):
     expected_suite=(expected_suite or "").strip().upper()
     suite_bytes="" if suite_bytes is None else str(suite_bytes).strip()
@@ -483,6 +536,10 @@ def audit(path, expected=None, expected_suite=None, suite_bytes=None, suite_crc=
             if outcome=="PASS":
                 valid=valid and (rom_result=="PASS" and close_state=="PASS" and stop=="0" and
                                  init==("SKIP" if no_save else "PASS") and init_stop=="0")
+                missing=manual_nor_evidence(d)
+                if missing:
+                    valid=False
+                    issue(k,"противоречивый допуск NOR: "+", ".join(missing))
             elif outcome=="CANCELLED":
                 valid=valid and (stop=="1" and rom_result in ("PASS","CANCELLED") and
                                  close_state=="PASS" and init!="FAIL")
