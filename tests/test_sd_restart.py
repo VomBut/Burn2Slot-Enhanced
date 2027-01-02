@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from B2S_SD_Check import audit,crc
 
 def run(folder,trace):
-    names=dict(S="S6050002.TXT",B="B6050001.TXT",R="R6050001.TXT")
+    names=dict(S="S6060002.TXT",B="B6060001.TXT",R="R6060001.TXT")
     raw={k:(folder/v).read_bytes() for k,v in names.items()}
     assert raw["B"]==raw["R"]
     receipt=(names["B"],names["S"],len(raw["S"]),crc(raw["S"]),len(raw["B"]),crc(raw["B"]))

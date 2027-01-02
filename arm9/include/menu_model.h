@@ -20,9 +20,9 @@ constexpr Item diagnosticsMenu[]={
  {Action::Identify,"Определить чип (JEDEC/CFI)","Identify chip (JEDEC/CFI)","Только перезаписываемые чипы","Rewritable chips only"},
  {Action::NorAddresses,"NOR: тест адресов [СТИРАЕТ]","NOR: address test [ERASES]","Стирает старую игру!","Erases existing game!"},
  {Action::NorFull,"NOR: полный тест [СТИРАЕТ]","NOR: full test [ERASES]","Долгий тест. Стирает игру!","Long test. Erases game!"},
- {Action::SaveAuto,"SAVE: авто [СТИРАЕТ]","SAVE: auto [ERASES]","Стирает сохранения!","Erases saves!"},
+ {Action::SaveAuto,"SAVE: авто [БЛОК]","SAVE: auto [BLOCKED]","Нет допуска и копии SAVE","No approval or SAVE backup"},
  {Action::SaveSram,"SAVE: SRAM/FRAM [СТИРАЕТ]","SAVE: SRAM/FRAM [ERASES]","Стирает сохранения!","Erases saves!"},
- {Action::SaveFlash,"SAVE: FLASH [СТИРАЕТ]","SAVE: FLASH [ERASES]","Стирает сохранения!","Erases saves!"},
+ {Action::SaveFlash,"SAVE: FLASH [БЛОК]","SAVE: FLASH [BLOCKED]","Нет допуска и копии SAVE","No approval or SAVE backup"},
  {Action::SaveEeprom,"SAVE: EEPROM [СТИРАЕТ]","SAVE: EEPROM [ERASES]","Стирает сохранения!","Erases saves!"}
 };
 constexpr unsigned menuCount(bool advanced){return advanced?sizeof(diagnosticsMenu)/sizeof(Item):sizeof(mainMenu)/sizeof(Item);}
