@@ -1,4 +1,10 @@
-# Burn2Slot Enhanced · M06-05a · v0.6.6 candidate / 606
+# Burn2Slot Enhanced · M06-05a · v0.6.7 candidate / 607
+
+#271 on f10083dd. A must be released after entering the picker. Only a new press selects a file or folder. Direction repeat and fresh L+A for Auto remain in place. Plan r12 backup modes are not enabled. Manual SAVE Auto and FLASH remain blocked. #261 / #274 next. Hardware BLOCKED. No destructive test authorized.
+
+Use [607 instructions](docs/DS_TEST_607_RU.txt), [receipts](docs/DS_RECEIPTS_607.txt) and matching tools. Keep 606 reports with 606 tools. See [#27](https://github.com/VomBut/Burn2Slot-Enhanced/issues/27) for CI.
+
+## Historical 606
 
 #242 / #88 on 42957a3f4ede54222bc91813fd2308e683d521a2. Manual Auto and FLASH SAVE tests are blocked before ID commands. The DS lacks a verified backup and independent protocol evidence. Explicit SRAM/FRAM and EEPROM tests remain destructive. Quick and automatic backup wiring unchanged. The low-level #241 reproducer still exposes the risk when invoked directly.
 

@@ -184,6 +184,7 @@ static string cancelDirectoryError(int error, bool listing=false) {
 
 string browseForFile (const vector<string>& extensionList, uint32_t capacity, bool tentative, bool autoWrite) {
 	int pressed = 0;
+    bool selectionArmed = false; // The menu press may still be held on entry.
 	const int rows=autoWrite?13:ENTRIES_PER_SCREEN;
     int screenOffset = 0;
 	int fileOffset = 0;
@@ -205,7 +206,19 @@ string browseForFile (const vector<string>& extensionList, uint32_t capacity, bo
 		// Power saving loop. Only poll the keys once per frame and sleep the CPU if there is nothing else to do
 		do {
 			scanKeys();
-			pressed = keysDownRepeat();
+			const unsigned held = keysHeld();
+            const unsigned down = keysDown();
+            const unsigned repeat = keysDownRepeat();
+            // Keep repeats for navigation. A requires a release and a new
+            // edge, including after opening a directory or moving with A held.
+            const unsigned conflict = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT |
+                                      KEY_B | KEY_START | KEY_SELECT;
+            pressed = repeat & ~KEY_A;
+            if (selectionArmed && (down & KEY_A) && !((held | down | repeat) & conflict))
+                pressed |= KEY_A;
+            const unsigned active = held | down | repeat;
+            if (active & KEY_A) selectionArmed = false;
+            else if (!(active & KEY_L)) selectionArmed = true;
 			swiWaitForVBlank();
 		} while (!pressed && pmMainLoop());
         if(!pmMainLoop())return "";
