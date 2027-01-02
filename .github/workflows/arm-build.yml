@@ -35,6 +35,19 @@ jobs:
             ${{ runner.temp }}/ci-output/b2s/*.nds
             ${{ runner.temp }}/ci-output/b2s/*.gba
 
+      - name: Test current NDS menu in melonDS DS
+        id: nds
+        timeout-minutes: 5
+        run: bash .github/ci/nds/run.sh
+      - name: Save emulator screenshots and diagnostics
+        if: ${{ !cancelled() && steps.nds.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b2s-nds-ui-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nds-results/
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Summarize checks for recovery
         if: ${{ !cancelled() }}
         env:
