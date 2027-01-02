@@ -148,7 +148,7 @@ def begin(s, cat, r, exclusive):
 
 
 def owns_temp(s, cat, r):
-    return (s.request == r and valid_catalog(cat)
+    return (valid_request(r) and s.request == r and valid_catalog(cat)
             and at(cat, r.source.name) == r.source
             and at(cat, r.temp_name) == temp(r))
 
@@ -356,6 +356,15 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(accepted(d.state, d.catalog, R1, None))
         self.assertFalse(accepted(d.state, d.catalog, R1, replace(d.state.receipt,
                                   final=replace(final(R1), content="changed"))))
+
+    def test_cleanup_without_attempt(self):
+        # After reset before any attempt, None == None is not ownership.
+        s = crash(State(), BASE).state
+        result = cleanup(s, BASE, None, None)
+        self.assertEqual(result.reason, "cleanup-refused")
+        self.assertEqual(result.catalog, BASE)
+        self.assertEqual(result.state, s)
+        self.assertEqual(cleanup(s, BASE, R1, None).reason, "cleanup-refused")
 
     def test_cleanup_only_proven_temp(self):
         a, b, c, d = self.stages()
