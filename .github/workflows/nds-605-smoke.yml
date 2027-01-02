@@ -1,0 +1,66 @@
+name: B2S 605 emulator capture
+on:
+  push:
+    branches: [b2s/nds-605-smoke]
+    paths: [.github/workflows/nds-605-smoke.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - name: Verify ARM artifact from master 513acbde
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/VomBut/Burn2Slot-Enhanced/actions/artifacts/18444649539/zip > arm.zip
+          echo 'c413fc44e25d4cc4bfc0047e13b683cf74e683c969310163f1ee4d93977673d2  arm.zip' | sha256sum -c -
+          unzip arm.zip Burn2Slot_Enhanced_v0.6.5.nds
+      - name: Capture both screens in DeSmuME
+        run: |
+          python3.12 -m venv env
+          cat > requirements.txt <<'REQ'
+          py-desmume==0.0.9 --hash=sha256:5e7fe93af6dcb9ad947ece244e1c41e2448f56e26a2eed4f545ff97f2f07974b
+          pillow==12.2.0 --hash=sha256:62f5409336adb0663b7caa0da5c7d9e7bdbaae9ce761d34669420c2a801b2780
+          REQ
+          env/bin/pip install --only-binary=:all: --require-hashes -r requirements.txt
+          env/bin/python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          from desmume.emulator import DeSmuME
+          rom = Path('Burn2Slot_Enhanced_v0.6.5.nds')
+          if hashlib.sha256(rom.read_bytes()).hexdigest() != '3150acab7ffb63b64e2849a63845921c07a517b392f66381d875bc913ce22685':
+              raise SystemExit('Unexpected firmware')
+          out = Path('frames')
+          out.mkdir(exist_ok=True)
+          emu = DeSmuME()
+          try:
+              emu.open(str(rom.resolve()))
+              visible = False
+              for n in range(1, 601):
+                  emu.cycle(False)
+                  if n in (30, 120, 300, 600):
+                      img = emu.screenshot()
+                      img.save(out / f'frame-{n:04}.png')
+                      colors = len(set(img.getdata()))
+                      print(n, img.size, colors, flush=True)
+                      if n >= 300 and colors > 1:
+                          visible = True
+              if not visible:
+                  raise SystemExit('Blank output')
+              print('Frames captured. Inspect screens manually for DLDI failure or menu.')
+          finally:
+              emu.destroy()
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: nds-605-frames
+          path: frames/*.png
+          retention-days: 1
+          if-no-files-found: error
