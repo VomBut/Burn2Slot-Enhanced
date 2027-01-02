@@ -38,7 +38,14 @@ jobs:
               raise SystemExit('Unexpected firmware')
           out = Path('frames')
           out.mkdir(exist_ok=True)
+          import ctypes, shutil
+          root = Path("synthetic-fat")
+          root.mkdir()
+          shutil.copyfile(rom, root / rom.name)
+          rom = root / rom.name
           emu = DeSmuME()
+          ctypes.c_bool.in_dll(emu.lib, "slot1_R4_path_type").value = True
+          emu.lib._Z12slot1_Change14NDS_SLOT1_TYPE(2)
           try:
               emu.open(str(rom.resolve()))
               visible = False
@@ -48,7 +55,7 @@ jobs:
                       img = emu.screenshot()
                       img.save(out / f'frame-{n:04}.png')
                       colors = len(set(img.getdata()))
-                      print(n, img.size, colors, flush=True)
+                      print(n, img.size, colors, img.getpixel((0,0)), hex(emu.memory.register_arm9.r15), flush=True)
                       if n >= 300 and colors > 1:
                           visible = True
               if not visible:
