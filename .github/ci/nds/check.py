@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compare both DS screens to reviewed #266 frames, including the live version."""
+"""Compare both DS screens to reviewed #266 and #269 frames, including the live version."""
 import hashlib
 from pathlib import Path
 import re
@@ -16,6 +16,15 @@ STEPS = {
     240: ('SELECT both', 'bb0b62a96680b0bde9f5a7a1882c4ec459e5a37d1c5244267cdc82f2280e4239'),
     300: ('Y Russian', '67d08fd6098821454d8a5912f4e968d55d2cb775e79c6c36d1dc12000e55dd4f'),
     360: ('SELECT lower', '3196fef04b22e87a877576338e311b7d7f06d6e097f616faadd3057bd66b0d44'),
+    # #269: both file extensions, TXT hidden, exact CRC, invalid header and return.
+    420: ('Up to Analyze', '4dc16c0defc91b8574ac608310917032731339aa2b40994ec0b47c54f76ca08e'),
+    480: ('FAT browser', '15b0ea70460aca3b729cad24c9f3c5caf79cd707d36221b0ee15962faa50d26b'),
+    540: ('B2S FAT TEST / BEEE75C0 / SRAM 32768', '97cabd6082d7ce91c031d4e74b3ca96f152d2fb6c9835611c76742064fce10e1'),
+    600: ('B after analysis', '4dc16c0defc91b8574ac608310917032731339aa2b40994ec0b47c54f76ca08e'),
+    660: ('Reopen browser', '15b0ea70460aca3b729cad24c9f3c5caf79cd707d36221b0ee15962faa50d26b'),
+    720: ('Select ZZ_BAD.gba', 'cdcbd82bc2c4b87717e461b6cce8b93c0cde721933901bda28cf405f01b9899b'),
+    780: ('Reject bad header', '7552a1aad3ffb73222113510ccfd8e8f8df4b2565eca88d85c397a3464724883'),
+    840: ('B after error', '4dc16c0defc91b8574ac608310917032731339aa2b40994ec0b47c54f76ca08e'),
 }
 
 
@@ -71,7 +80,7 @@ def check(raw, frame, version, tiles):
             pixels[start:end] = render('0.6.5')
     if frame in (180, 240):
         title(5, 194, ' main menu')
-    else:
+    elif frame in (60, 120, 300, 360, 420, 600, 840):
         title(18, 194)
     if frame in (240, 300):
         title(20, 2)
