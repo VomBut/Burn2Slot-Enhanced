@@ -133,11 +133,56 @@ def unpack(files, folder):
             f.write(data)
 
 
-def check_source_tree(files, folder):
-    for name, data in files.items():
-        path = folder / name
-        require(path.is_file() and not path.is_symlink() and path.read_bytes() == data,
-                "source file changed: " + name)
+def build_output_paths(files, version):
+    """Allow only the output layout of the current two Makefiles.
+
+    Sources are direct children of their SOURCES directories; no binary
+    data/music/graphics inputs are configured in this source baseline.
+    New build layouts need an explicit update here rather than a broad
+    extension-based exception anywhere in the source tree.
+    """
+    target = "Burn2Slot_Enhanced_v" + version
+    outputs = {target + ".nds", target + ".elf",
+               "gba_test/B2SE_SaveTest.gba", "gba_test/B2SE_SaveTest.elf",
+               "build/" + target + ".map", "gba_test/build/B2SE_SaveTest.map"}
+    for source_dir, build_dir in (("arm9/source", "build"),
+                                  ("gba_test/source", "gba_test/build")):
+        for name in files:
+            path = PurePosixPath(name)
+            if str(path.parent) == source_dir and path.suffix in (".c", ".cpp", ".s"):
+                # The DS Makefile currently excludes staged save_backup.cpp;
+                # the path policy is based on declared source inputs, not
+                # on a second implementation of its compilation rules.
+                outputs.update(build_dir + "/" + path.stem + suffix for suffix in (".o", ".d"))
+    return outputs
+
+
+def check_source_tree(files, folder, build_version=None):
+    """Check the complete tree, without following links or deleting entries."""
+    outputs = build_output_paths(files, build_version) if build_version is not None else set()
+    directories = {str(parent) for name in files.keys() | outputs
+                   for parent in PurePosixPath(name).parents if str(parent) != "."}
+    require(stat.S_ISDIR(folder.lstat().st_mode), "nonregular source root: " + str(folder))
+    seen = set()
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        for path in sorted(directory.iterdir()):
+            name = path.relative_to(folder).as_posix()
+            metadata = path.lstat()
+            if stat.S_ISDIR(metadata.st_mode):
+                require(name in directories, "unexpected source directory: " + folder.name + "/" + name)
+                pending.append(path)
+            else:
+                require(stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1,
+                        "nonregular or linked source entry: " + folder.name + "/" + name)
+                if name in files:
+                    require(path.read_bytes() == files[name], "source file changed: " + folder.name + "/" + name)
+                    seen.add(name)
+                else:
+                    require(name in outputs, "unexpected source file: " + folder.name + "/" + name)
+    missing = files.keys() - seen
+    require(not missing, "source file changed: " + ", ".join(folder.name + "/" + name for name in sorted(missing)))
 
 
 def result_status(stages):
@@ -276,9 +321,9 @@ def execute(run, source, version, expected, expected_nds, expected_gba):
     ):
         if not run.cmd_step(name,cmd,a):
             return
-    def unchanged():
-        check_source_tree(files,a)
-        check_source_tree(files,b)
+    def unchanged(build_version=None):
+        check_source_tree(files,a,build_version)
+        check_source_tree(files,b,build_version)
     if not run.step("source_after_host",unchanged):
         return
     paths = sdk_paths(run.env)
@@ -319,7 +364,7 @@ def execute(run, source, version, expected, expected_nds, expected_gba):
         return result
     if not run.step("reproducibility",reproducible):
         return
-    if not run.step("source_after_build",unchanged):
+    if not run.step("source_after_build",lambda:unchanged(version)):
         return
     def publish():
         out = run.out/"artifacts"
