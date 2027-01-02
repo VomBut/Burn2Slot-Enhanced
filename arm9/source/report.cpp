@@ -2,6 +2,7 @@
 #include "report_io.h"
 #include <cstring>
 #include <algorithm>
+#include <bitset>
 #include <string_view>
 #include <vector>
 #include <dirent.h>
@@ -94,8 +95,10 @@ static int fileIndex(const char* name,const char* prefix,bool temporary=false){
 // A visible TMP reserves a number but is never a valid receipt. Include
 // it when choosing the latest attempt or allocating the next number.
 static bool newest(const std::string& dir,const char* prefix,int& last,int* latestTemp=nullptr,
-                   const char* secondary=nullptr){
+                   const char* secondary=nullptr,std::bitset<10000>* testTemps=nullptr){
     int temp=-1;
+    // Only suite review asks for T reservations from the same version.
+    const char testPrefix[]={'T',prefix[1],prefix[2],prefix[3],0};
     last=-1;DIR* listing=opendir(dir.c_str());if(!listing)return false;
     for(;;){
         errno=0;auto e=readdir(listing);
@@ -109,6 +112,10 @@ static bool newest(const std::string& dir,const char* prefix,int& last,int* late
             if(latestTemp)*latestTemp=temp;
             return true;
         }
+        if(testTemps){
+            const int test=fileIndex(e->d_name,testPrefix,true);
+            if(test>=0)(*testTemps)[unsigned(test)]=true;
+        }
         auto idx=fileIndex(e->d_name,prefix);
         if(idx<0&&secondary)idx=fileIndex(e->d_name,secondary);
         if(idx<0){
@@ -118,6 +125,15 @@ static bool newest(const std::string& dir,const char* prefix,int& last,int* late
         }
         if(idx>last)last=idx;
     }
+}
+// Collect compact reservations during the existing S scan (1250 data bytes).
+// No extra directory iteration changes the report allocation fault boundary.
+struct SuiteReservations {
+    int latest=-1;
+    std::bitset<10000> tests;
+};
+static bool newest(const std::string& dir,const char* prefix,int& last,SuiteReservations* reservations){
+    return newest(dir,prefix,last,&reservations->latest,nullptr,&reservations->tests);
 }
 // A successful readback of B/R alone cannot detect an aliased S file.
 static bool unchangedSuite(const std::string& dir,const SessionTrace* prior,Receipt& out,const char* where){
@@ -276,11 +292,11 @@ bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb){
     trace.priorBody.clear();trace.priorName.clear();trace.priorSummary.clear();trace.sdFile.clear();
     trace.priorBytes=trace.priorCrc=0;
     auto fail=[&](const char* stage,int e){trace.sdStage=stage;trace.sdError=e;return false;};
-    int last,temp;
+    int last;SuiteReservations temp;
     if(!newest(dir,"S606",last,&temp))return fail("suite directory",errno);
     if(last<0)return fail("no suite",ENOENT);
     trace.priorName=leaf("S606",last);
-    if(temp==last)return fail("previous temporary",EEXIST);
+    if(temp.latest==last)return fail("previous temporary",EEXIST);
     auto path=dir+trace.priorName;
     struct stat st;
     if(stat(path.c_str(),&st))return fail("previous stat",errno);
@@ -447,6 +463,13 @@ bool reviewSuite(const std::string& dir,SessionTrace& trace,Progress cb){
     // Commit metadata only after the whole report passes, before checking T files.
     trace.priorBytes=bytes;trace.priorCrc=romCrc;
     trace.priorBody.swap(body);trace.priorSummary=summary;trace.priorValid=true;
+    // Check only the exact batch named by the validated suite. A newer
+    // unrelated TMP cannot mask one inside these ten indices.
+    const auto prefix=lastName.substr(0,4);
+    for(int k=index;k>=index-9;--k)if(temp.tests[unsigned(k)]){
+        trace.sdFile=leaf(prefix.c_str(),k);
+        return fail("previous test temporary",EEXIST);
+    }
     for(int k=index-9;k<=index;++k){
         trace.sdFile=leaf("T606",k);
         if(!verify((dir+trace.sdFile).c_str(),sample(k)))return fail("previous test file",errno);
